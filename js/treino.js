@@ -901,8 +901,8 @@
       if (!['A', 'B', 'C', 'D'].includes(t)) return false;
       let log = findLog(date, t);
       if (!log) {
+        // Sem lista de exercícios na entrada, o registro nasce com os exercícios do plano
         log = buildDraft(date, t);
-        log.exercises = [];
         fitness().logs.push(log);
       }
       LOG_FIELDS.forEach((k) => { if (k in data) log[k] = data[k]; });
