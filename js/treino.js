@@ -251,6 +251,34 @@
   const fmtNum = (n) => (n == null || n === '' ? '' : String(n).replace('.', ','));
   const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`);
   const fmtDateBR = (d) => { const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y}`; };
+  const toMin = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  function durationMin(log) {
+    const a = toMin(log.startTime), b = toMin(log.endTime);
+    if (a == null || b == null) return null;
+    return b >= a ? b - a : b + 1440 - a;
+  }
+  const fmtDur = (min) => (min == null ? '–' : min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`);
+  const waterMl = (date) => Number(appState.hydration?.[date]) || 0;
+  const nowHHMM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+  // Linhas de informação do dia (usadas nos relatórios e no PDF)
+  function logInfo(log) {
+    const info = [];
+    if (log.startTime || log.endTime) {
+      const dur = durationMin(log);
+      info.push(['Horário', `${log.startTime || '?'} – ${log.endTime || '?'}${dur != null ? ` (${fmtDur(dur)})` : ''}`]);
+    }
+    if (log.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(log.bodyWeight)} kg`]);
+    if (log.sleepHours != null) info.push(['Sono (noite anterior)', `${fmtNum(log.sleepHours)} h`]);
+    if (waterMl(log.date)) info.push(['Água no dia', `${fmtNum(Math.round(waterMl(log.date) / 100) / 10)} L`]);
+    if (log.cardioType || log.cardioMin != null || log.cardioKm != null) {
+      info.push(['Cardio', [log.cardioType, log.cardioMin != null ? `${fmtNum(log.cardioMin)} min` : '', log.cardioKm != null ? `${fmtNum(log.cardioKm)} km` : ''].filter(Boolean).join(' · ')]);
+    }
+    if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
+    if (log.supplements) info.push(['Suplementos', log.supplements]);
+    if (log.pain) info.push(['Dor / desconforto', log.pain]);
+    return info;
+  }
   const weekday = (d) => ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(d + 'T12:00:00').getDay()];
 
   // =========================================================================
@@ -293,17 +321,47 @@
         </div>
       </div>
 
+      <div class="nexus-card p-3 mb-3">
+        <div class="row g-2 align-items-end">
+          <div class="col-6"><label class="form-label small mb-1">Início</label>
+            <div class="input-group input-group-sm">
+              <input type="time" class="form-control" data-field="startTime" value="${esc(log.startTime || '')}">
+              <button type="button" class="btn btn-outline-nexus" data-tr="now" data-f="startTime">Agora</button>
+            </div></div>
+          <div class="col-6"><label class="form-label small mb-1">Fim</label>
+            <div class="input-group input-group-sm">
+              <input type="time" class="form-control" data-field="endTime" value="${esc(log.endTime || '')}">
+              <button type="button" class="btn btn-outline-nexus" data-tr="now" data-f="endTime">Agora</button>
+            </div></div>
+          <div class="col-12 small text-secondary"><i class="bi bi-clock"></i> Duração: <b id="trDuration">${fmtDur(durationMin(log))}</b></div>
+        </div>
+      </div>
+
       <div id="trExercises">${log.exercises.map((e, i) => exerciseCard(e, i)).join('')}</div>
       <button type="button" class="btn btn-outline-nexus w-100 mb-3" data-tr="add-ex"><i class="bi bi-plus-lg"></i> Adicionar exercício</button>
 
       <div class="nexus-card p-3 p-md-4 mb-3">
+        <h5 class="fw-bold mb-3 text-info">Cardio</h5>
+        <div class="row g-2">
+          <div class="col-12 col-md-6"><label class="form-label small mb-1">Tipo</label>
+            <input class="form-control" data-field="cardioType" value="${esc(log.cardioType || '')}" placeholder="Esteira, bike, caminhada…"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Tempo (min)</label>
+            <input class="form-control" inputmode="decimal" data-field="cardioMin" value="${fmtNum(log.cardioMin)}" placeholder="20"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Distância (km)</label>
+            <input class="form-control" inputmode="decimal" data-field="cardioKm" value="${fmtNum(log.cardioKm)}" placeholder="2,5"></div>
+        </div>
+      </div>
+
+      <div class="nexus-card p-3 p-md-4 mb-3">
         <h5 class="fw-bold mb-3 text-info">Registro do dia</h5>
         <div class="row g-2">
-          <div class="col-4"><label class="form-label small mb-1">Peso (kg)</label>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Peso (kg)</label>
             <input class="form-control" inputmode="decimal" data-field="bodyWeight" value="${fmtNum(log.bodyWeight)}" placeholder="115"></div>
-          <div class="col-4"><label class="form-label small mb-1">Sono (h)</label>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Sono (h)</label>
             <input class="form-control" inputmode="decimal" data-field="sleepHours" value="${fmtNum(log.sleepHours)}" placeholder="7"></div>
-          <div class="col-4"><label class="form-label small mb-1">Esforço (0–10)</label>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Água (L)</label>
+            <input class="form-control" inputmode="decimal" data-field="waterL" value="${waterMl(log.date) ? fmtNum(Math.round(waterMl(log.date) / 100) / 10) : ''}" placeholder="2,5"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Esforço (0–10)</label>
             <input class="form-control" inputmode="numeric" data-field="effort" value="${fmtNum(log.effort)}" placeholder="7"></div>
           <div class="col-12 col-md-6"><label class="form-label small mb-1">Dor / desconforto</label>
             <input class="form-control" data-field="pain" value="${esc(log.pain)}" placeholder="Nenhuma"></div>
@@ -383,12 +441,7 @@
   function reportCard(l) {
     const plan = fitness().plan[l.treino] || { title: '' };
     const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
-    const info = [];
-    if (l.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(l.bodyWeight)} kg`]);
-    if (l.sleepHours != null) info.push(['Sono', `${fmtNum(l.sleepHours)} h`]);
-    if (l.effort != null) info.push(['Esforço (0–10)', String(l.effort)]);
-    if (l.supplements) info.push(['Suplementos', l.supplements]);
-    if (l.pain) info.push(['Dor / desconforto', l.pain]);
+    const info = logInfo(l);
     return `
       <details class="nexus-card mb-2 tr-report">
         <summary class="p-3 d-flex align-items-center gap-2">
@@ -483,7 +536,15 @@
       if (t.dataset.field) {
         const log = touch();
         const f = t.dataset.field;
-        log[f] = ['bodyWeight', 'sleepHours', 'effort'].includes(f) ? parseNum(t.value) : t.value;
+        if (f === 'waterL') {
+          const l = parseNum(t.value);
+          appState.hydration = appState.hydration || {};
+          appState.hydration[log.date] = l == null ? 0 : Math.round(l * 1000);
+          if (typeof updateHydrationUI === 'function') { try { updateHydrationUI(); } catch {} }
+          return;
+        }
+        log[f] = ['bodyWeight', 'sleepHours', 'effort', 'cardioMin', 'cardioKm'].includes(f) ? parseNum(t.value) : t.value;
+        if (f === 'startTime' || f === 'endTime') { const d = document.getElementById('trDuration'); if (d) d.textContent = fmtDur(durationMin(log)); }
         if (f === 'sleepHours' && log.sleepHours != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[log.date] = log.sleepHours; }
         return;
       }
@@ -508,6 +569,10 @@
 
       if (action === 'view') {
         view = btn.dataset.v; render(); window.scrollTo({ top: 0 });
+      } else if (action === 'now') {
+        const log = touch();
+        log[btn.dataset.f] = nowHHMM();
+        render();
       } else if (action === 'pdf-all') {
         exportAllPdf();
       } else if (action === 'rest') {
@@ -668,12 +733,7 @@
     doc.text(`Treino ${log.treino} – ${plan.title} · ${weekday(log.date)}`, left, 29);
     doc.setTextColor(0);
 
-    const info = [];
-    if (log.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(log.bodyWeight)} kg`]);
-    if (log.sleepHours != null) info.push(['Sono (noite anterior)', `${fmtNum(log.sleepHours)} h`]);
-    if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
-    if (log.supplements) info.push(['Suplementos', log.supplements]);
-    if (log.pain) info.push(['Dor / desconforto', log.pain]);
+    const info = logInfo(log);
 
     const tableStyle = { font: 'helvetica', fontSize: 10, cellPadding: 2.4, lineColor: [181, 181, 181], lineWidth: 0.2, textColor: 20 };
     let y = 35;
