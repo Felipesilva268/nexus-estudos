@@ -1,0 +1,690 @@
+// =========================================================================
+// TREINO (aba escondida)
+// Segure o logo do Nexus para mostrar ou esconder a aba "Treino".
+// Plano superior/inferior de 4 dias, registro diário, timer de descanso,
+// histórico, gráficos de evolução e exportação do registro em PDF.
+// Os dados ficam em appState.fitness e sincronizam junto com o resto.
+// Carregado DEPOIS do app.js e ANTES do cloud.js.
+// =========================================================================
+
+(function () {
+  const VIS_KEY = 'NEXUS_TREINO_VISIBLE';
+  const LONG_PRESS_MS = 700;
+
+  // ---------- Plano padrão (nome, séries, repetições, descanso em segundos) ----------
+  const DEFAULT_PLAN = {
+    A: { title: 'Superior', day: 'Segunda', exercises: [
+      ['Supino reto com barra', 4, '6-10', 120],
+      ['Remada curvada com barra', 3, '8-10', 90],
+      ['Desenvolvimento com halteres', 3, '8-12', 90],
+      ['Puxada frontal', 3, '10-12', 90],
+      ['Rosca direta com barra', 3, '10-12', 60],
+      ['Tríceps francês na polia', 3, '10-12', 60],
+      ['Crucifixo inverso na máquina', 3, '12-15', 60]
+    ] },
+    B: { title: 'Inferior', day: 'Terça', exercises: [
+      ['Agachamento livre', 4, '6-10', 120],
+      ['Stiff', 3, '8-12', 90],
+      ['Leg press 45°', 3, '10-12', 90],
+      ['Cadeira flexora', 3, '10-15', 60],
+      ['Panturrilha em pé', 4, '12-15', 60],
+      ['Prancha', 3, '30-60 s', 60]
+    ] },
+    C: { title: 'Superior', day: 'Quinta', exercises: [
+      ['Supino inclinado com halteres', 4, '8-12', 120],
+      ['Barra fixa (ou graviton)', 4, '6-10', 90],
+      ['Remada baixa no cabo', 3, '10-12', 90],
+      ['Crucifixo (voador ou crossover)', 3, '12-15', 60],
+      ['Elevação lateral com halteres', 5, '12-20', 60],
+      ['Rosca martelo', 3, '10-12', 60],
+      ['Tríceps testa', 3, '10-12', 60]
+    ] },
+    D: { title: 'Inferior', day: 'Sexta', exercises: [
+      ['Agachamento búlgaro', 3, '8-12/perna', 120],
+      ['Elevação pélvica', 4, '8-12', 90],
+      ['Cadeira extensora', 3, '12-15', 60],
+      ['Mesa flexora', 3, '10-12', 60],
+      ['Panturrilha sentado', 4, '12-20', 60],
+      ['Elevação de pernas', 3, '10-15', 60]
+    ] }
+  };
+
+  const uid = () => 'w_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(s ?? '') : String(s ?? ''));
+  const toast = (msg, type = 'info') => { if (window.uiToast) uiToast(msg, { type }); };
+  const haptic = (p) => { try { if ('vibrate' in navigator) navigator.vibrate(p); } catch {} };
+  const today = () => (typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().slice(0, 10));
+
+  function planFromDefault() {
+    const plan = {};
+    Object.entries(DEFAULT_PLAN).forEach(([k, v]) => {
+      plan[k] = { title: v.title, day: v.day, exercises: v.exercises.map(([name, sets, reps, rest]) => ({ name, sets, reps, rest })) };
+    });
+    return plan;
+  }
+
+  // Primeiro treino registrado (22/12/2026, volta à academia)
+  function seedLog() {
+    const ex = (name, kgs, rest) => ({ name, rest, sets: kgs.map((kg) => ({ reps: 10, kg })) });
+    return {
+      id: 'w_seed_20261222',
+      date: '2026-12-22',
+      treino: 'A',
+      // Peso, sono, dor e suplementos ficam fora do código porque o repositório é público.
+      bodyWeight: null,
+      sleepHours: null,
+      effort: 7,
+      pain: '',
+      supplements: '',
+      notes: 'Primeiro treino de volta à academia (repetições fixas em 10).',
+      exercises: [
+        ex('Supino reto com barra', [30, 40, 50], 120),
+        ex('Remada curvada com barra', [30, 40, 50], 90),
+        ex('Desenvolvimento com halteres', [14, 14, 14], 90),
+        ex('Puxada frontal', [60, 60, 60], 90),
+        ex('Rosca direta na polia', [35, 35, 35], 60),
+        ex('Tríceps na polia', [35, 35, 35], 60),
+        ex('Crucifixo inverso na máquina', [50, 50, 50], 60)
+      ],
+      updatedAt: Date.now()
+    };
+  }
+
+  // Garante que appState.fitness existe e está completo (o Firebase apaga arrays vazios)
+  function normalizeFitness(state) {
+    if (!state || typeof state !== 'object') return state;
+    if (!state.fitness || typeof state.fitness !== 'object') {
+      state.fitness = { plan: planFromDefault(), logs: [seedLog()] };
+    }
+    const f = state.fitness;
+    if (!f.plan || typeof f.plan !== 'object') f.plan = planFromDefault();
+    ['A', 'B', 'C', 'D'].forEach((k) => {
+      if (!f.plan[k]) f.plan[k] = planFromDefault()[k];
+      f.plan[k].exercises = Array.isArray(f.plan[k].exercises) ? f.plan[k].exercises : [];
+    });
+    f.logs = Array.isArray(f.logs) ? f.logs : (f.logs && typeof f.logs === 'object' ? Object.values(f.logs) : []);
+    f.logs.forEach((l) => {
+      l.exercises = Array.isArray(l.exercises) ? l.exercises : [];
+      l.exercises.forEach((e) => { e.sets = Array.isArray(e.sets) ? e.sets : []; });
+    });
+    return state;
+  }
+
+  // Encaixa no carregamento e na sincronização do app
+  if (typeof window.normalizeCloudData === 'function') {
+    const originalNormalize = window.normalizeCloudData;
+    window.normalizeCloudData = function (data) { return normalizeFitness(originalNormalize(data)); };
+  }
+  if (typeof window.updateAllUI === 'function') {
+    const originalUpdate = window.updateAllUI;
+    window.updateAllUI = function (...args) {
+      const r = originalUpdate.apply(this, args);
+      try {
+        normalizeFitness(appState);
+        const pane = document.getElementById('tab-treino');
+        // Só redesenha se a aba estiver aberta e ninguém estiver digitando nela
+        if (pane && pane.classList.contains('active') && !pane.contains(document.activeElement)) render();
+      } catch (e) { console.warn('[treino]', e); }
+      return r;
+    };
+  }
+
+  // =========================================================================
+  // VISIBILIDADE (segurar o logo)
+  // =========================================================================
+  const isVisible = () => localStorage.getItem(VIS_KEY) === '1';
+
+  function applyVisibility() {
+    const show = isVisible();
+    document.getElementById('navTreinoItem')?.classList.toggle('d-none', !show);
+    document.getElementById('drawerTreinoCol')?.classList.toggle('d-none', !show);
+    const pane = document.getElementById('tab-treino');
+    if (!show && pane && pane.classList.contains('active')) {
+      if (typeof switchMobileTab === 'function') switchMobileTab('#tab-dashboard');
+    }
+  }
+
+  function toggleVisibility() {
+    localStorage.setItem(VIS_KEY, isVisible() ? '0' : '1');
+    applyVisibility();
+    haptic([20, 60, 20]);
+    toast(isVisible() ? 'Aba Treino visível no menu' : 'Aba Treino escondida', isVisible() ? 'success' : 'info');
+  }
+
+  function setupLongPress() {
+    const brand = document.querySelector('#mainAppHeader .brand');
+    if (!brand) return;
+    let timer = null, startX = 0, startY = 0, fired = false;
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    brand.addEventListener('pointerdown', (e) => {
+      fired = false; startX = e.clientX; startY = e.clientY;
+      cancel();
+      timer = setTimeout(() => { fired = true; timer = null; toggleVisibility(); }, LONG_PRESS_MS);
+    });
+    brand.addEventListener('pointermove', (e) => {
+      if (timer && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) cancel();
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => brand.addEventListener(ev, cancel));
+    brand.addEventListener('contextmenu', (e) => e.preventDefault());
+    brand.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopPropagation(); } }, true);
+  }
+
+  // =========================================================================
+  // REGISTRO (estado da tela)
+  // =========================================================================
+  let curDate = today();
+  let curTreino = suggestTreino();
+  let draft = null;          // registro que ainda não foi salvo
+  let saveTimer = null;
+  let chartLoadInst = null, chartWeightInst = null, chartExercise = null;
+
+  function suggestTreino() {
+    const map = { 1: 'A', 2: 'B', 4: 'C', 5: 'D' };
+    return map[new Date().getDay()] || 'A';
+  }
+
+  const fitness = () => normalizeFitness(appState).fitness;
+  const findLog = (date, treino) => fitness().logs.find((l) => l.date === date && l.treino === treino);
+
+  function buildDraft(date, treino) {
+    const p = fitness().plan[treino];
+    const sleep = appState.sleepLog?.[date];
+    return {
+      id: uid(), date, treino,
+      bodyWeight: null, sleepHours: sleep ?? null, effort: null,
+      pain: '', supplements: lastSupplements(), notes: '',
+      exercises: p.exercises.map((e) => ({
+        name: e.name, rest: e.rest, planSets: e.sets, planReps: e.reps,
+        sets: Array.from({ length: e.sets }, () => ({ reps: null, kg: lastKg(e.name) }))
+      }))
+    };
+  }
+
+  function lastKg(name) {
+    const logs = [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date));
+    for (const l of logs) {
+      const e = l.exercises.find((x) => x.name === name);
+      const kgs = e?.sets.map((s) => s.kg).filter((v) => v != null);
+      if (kgs && kgs.length) return kgs[kgs.length - 1];
+    }
+    return null;
+  }
+
+  function lastSupplements() {
+    const logs = [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date));
+    return logs.find((l) => l.supplements)?.supplements || '';
+  }
+
+  function currentLog() {
+    const found = findLog(curDate, curTreino);
+    if (found) { draft = null; return found; }
+    if (!draft || draft.date !== curDate || draft.treino !== curTreino) draft = buildDraft(curDate, curTreino);
+    return draft;
+  }
+
+  // Na primeira alteração, o rascunho vira um registro de verdade
+  function touch() {
+    const log = currentLog();
+    if (log === draft) { fitness().logs.push(draft); draft = null; }
+    log.updatedAt = Date.now();
+    if (log.sleepHours != null && !isNaN(log.sleepHours)) {
+      appState.sleepLog = appState.sleepLog || {};
+      appState.sleepLog[log.date] = Number(log.sleepHours);
+    }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { saveState({ render: false }); setSaved(true); }, 500);
+    setSaved(false);
+    return log;
+  }
+
+  function setSaved(ok) {
+    const el = document.getElementById('trSaveState');
+    if (el) el.innerHTML = ok ? '<i class="bi bi-cloud-check"></i> Salvo' : '<i class="bi bi-arrow-repeat"></i> Salvando…';
+  }
+
+  const parseNum = (v) => {
+    const s = String(v ?? '').trim().replace(',', '.');
+    if (s === '') return null;
+    const n = Number(s);
+    return isNaN(n) ? null : n;
+  };
+  const fmtNum = (n) => (n == null || n === '' ? '' : String(n).replace('.', ','));
+  const fmtRest = (sec) => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`);
+  const fmtDateBR = (d) => { const [y, m, dd] = d.split('-'); return `${dd}/${m}/${y}`; };
+  const weekday = (d) => ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(d + 'T12:00:00').getDay()];
+
+  // =========================================================================
+  // DESENHO DA ABA
+  // =========================================================================
+  function render() {
+    const pane = document.getElementById('tab-treino');
+    if (!pane) return;
+    const plan = fitness().plan;
+    const log = currentLog();
+    const saved = log !== draft;
+
+    pane.innerHTML = `
+      <h2 class="section-title">Treino</h2>
+
+      <div class="nexus-card p-3 p-md-4 mb-3">
+        <div class="row g-2 align-items-end">
+          <div class="col-6 col-md-3">
+            <label class="form-label small mb-1" for="trDate">Data</label>
+            <input type="date" id="trDate" class="form-control" value="${esc(curDate)}">
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label small mb-1" for="trTreino">Treino</label>
+            <select id="trTreino" class="form-select">
+              ${['A', 'B', 'C', 'D'].map((k) => `<option value="${k}" ${k === curTreino ? 'selected' : ''}>${k} – ${esc(plan[k].title)} (${esc(plan[k].day)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="col-12 col-md-5 d-flex gap-2 justify-content-md-end align-items-center">
+            <span class="small text-secondary me-auto me-md-2" id="trSaveState">${saved ? '<i class="bi bi-cloud-check"></i> Salvo' : '<i class="bi bi-pencil"></i> Novo registro'}</span>
+            <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="pdf" ${saved ? '' : 'disabled'}><i class="bi bi-filetype-pdf"></i> PDF</button>
+            <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="delete" ${saved ? '' : 'disabled'} title="Excluir registro"><i class="bi bi-trash"></i></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="trExercises">${log.exercises.map((e, i) => exerciseCard(e, i)).join('')}</div>
+      <button type="button" class="btn btn-outline-nexus w-100 mb-3" data-tr="add-ex"><i class="bi bi-plus-lg"></i> Adicionar exercício</button>
+
+      <div class="nexus-card p-3 p-md-4 mb-3">
+        <h5 class="fw-bold mb-3 text-info">Registro do dia</h5>
+        <div class="row g-2">
+          <div class="col-4"><label class="form-label small mb-1">Peso (kg)</label>
+            <input class="form-control" inputmode="decimal" data-field="bodyWeight" value="${fmtNum(log.bodyWeight)}" placeholder="115"></div>
+          <div class="col-4"><label class="form-label small mb-1">Sono (h)</label>
+            <input class="form-control" inputmode="decimal" data-field="sleepHours" value="${fmtNum(log.sleepHours)}" placeholder="7"></div>
+          <div class="col-4"><label class="form-label small mb-1">Esforço (0–10)</label>
+            <input class="form-control" inputmode="numeric" data-field="effort" value="${fmtNum(log.effort)}" placeholder="7"></div>
+          <div class="col-12 col-md-6"><label class="form-label small mb-1">Dor / desconforto</label>
+            <input class="form-control" data-field="pain" value="${esc(log.pain)}" placeholder="Nenhuma"></div>
+          <div class="col-12 col-md-6"><label class="form-label small mb-1">Suplementos</label>
+            <input class="form-control" data-field="supplements" value="${esc(log.supplements)}" placeholder="Creatina 6 g"></div>
+          <div class="col-12"><label class="form-label small mb-1">Observações</label>
+            <textarea class="form-control" rows="2" data-field="notes" placeholder="Trocas de exercício, como se sentiu…">${esc(log.notes)}</textarea></div>
+        </div>
+      </div>
+
+      <h2 class="section-title sub">Evolução</h2>
+      <div class="row g-3 mb-3">
+        <div class="col-12 col-lg-7">
+          <div class="nexus-card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+              <h5 class="fw-bold mb-0 text-info">Carga máxima (kg)</h5>
+              <select id="trChartExercise" class="form-select form-select-sm" style="max-width: 60%">${exerciseOptions()}</select>
+            </div>
+            <div style="height: 240px;"><canvas id="trChartLoad"></canvas></div>
+          </div>
+        </div>
+        <div class="col-12 col-lg-5">
+          <div class="nexus-card p-3 p-md-4 h-100">
+            <h5 class="fw-bold mb-2 text-info">Peso corporal (kg)</h5>
+            <div style="height: 240px;"><canvas id="trChartWeight"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="section-title sub">Histórico</h2>
+      <div class="nexus-card p-2 p-md-3 mb-5">${historyList()}</div>
+    `;
+    renderCharts();
+  }
+
+  function exerciseCard(e, i) {
+    const planTxt = e.planSets ? `Plano: ${e.planSets} × ${esc(e.planReps)}` : '';
+    return `
+      <div class="nexus-card p-3 mb-2 tr-ex" data-ex="${i}">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <input class="form-control form-control-sm fw-semibold tr-ex-name" data-exfield="name" value="${esc(e.name)}">
+          <button type="button" class="btn btn-nexus btn-sm text-nowrap" data-tr="rest" title="Iniciar descanso">
+            <i class="bi bi-stopwatch"></i> ${fmtRest(Number(e.rest) || 90)}</button>
+        </div>
+        ${planTxt ? `<div class="small text-secondary mb-2">${planTxt} · descanso ${fmtRest(Number(e.rest) || 90)}</div>` : ''}
+        <div class="tr-sets">
+          <div class="tr-set tr-set-head"><span>Série</span><span>Reps</span><span>Carga (kg)</span></div>
+          ${e.sets.map((s, j) => `
+            <div class="tr-set" data-set="${j}">
+              <span class="tr-set-n">${j + 1}</span>
+              <input class="form-control form-control-sm" inputmode="numeric" data-setfield="reps" value="${fmtNum(s.reps)}" placeholder="10">
+              <input class="form-control form-control-sm" inputmode="decimal" data-setfield="kg" value="${fmtNum(s.kg)}" placeholder="kg">
+            </div>`).join('')}
+        </div>
+        <div class="d-flex gap-2 mt-2">
+          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="add-set"><i class="bi bi-plus"></i> Série</button>
+          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="del-set" ${e.sets.length ? '' : 'disabled'}><i class="bi bi-dash"></i> Série</button>
+          <button type="button" class="btn btn-outline-nexus btn-sm ms-auto" data-tr="del-ex" title="Remover exercício"><i class="bi bi-x-lg"></i></button>
+        </div>
+      </div>`;
+  }
+
+  function historyList() {
+    const logs = [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date) || b.treino.localeCompare(a.treino));
+    if (!logs.length) return '<div class="text-secondary small p-2">Nenhum treino registrado ainda.</div>';
+    return logs.map((l) => {
+      const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
+      return `
+        <div class="d-flex align-items-center gap-2 p-2 tr-hist">
+          <div class="me-auto">
+            <div class="fw-semibold">${fmtDateBR(l.date)} · Treino ${esc(l.treino)}</div>
+            <div class="small text-secondary">${l.exercises.length} exercícios · ${sets} séries${l.effort != null ? ` · esforço ${l.effort}` : ''}${l.bodyWeight ? ` · ${fmtNum(l.bodyWeight)} kg` : ''}</div>
+          </div>
+          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="open" data-id="${esc(l.id)}">Abrir</button>
+          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="pdf" data-id="${esc(l.id)}"><i class="bi bi-filetype-pdf"></i></button>
+        </div>`;
+    }).join('');
+  }
+
+  function allExerciseNames() {
+    const names = new Set();
+    fitness().logs.forEach((l) => l.exercises.forEach((e) => { if (e.name && e.sets.some((s) => s.kg != null)) names.add(e.name); }));
+    return [...names].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+
+  function exerciseOptions() {
+    const names = allExerciseNames();
+    if (!chartExercise || !names.includes(chartExercise)) {
+      const firstOfToday = currentLog().exercises.map((e) => e.name).find((n) => names.includes(n));
+      chartExercise = firstOfToday || names[0] || '';
+    }
+    if (!names.length) return '<option>Sem dados</option>';
+    return names.map((n) => `<option ${n === chartExercise ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  }
+
+  function renderCharts() {
+    if (typeof Chart === 'undefined') return;
+    const logs = [...fitness().logs].sort((a, b) => a.date.localeCompare(b.date));
+    const grid = { color: 'rgba(255,255,255,0.05)' };
+    const base = {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { grid, ticks: { color: '#94a3b8' } }, x: { grid: { display: false }, ticks: { color: '#94a3b8' } } }
+    };
+    const short = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+
+    const pts = [];
+    logs.forEach((l) => {
+      const e = l.exercises.find((x) => x.name === chartExercise);
+      const kgs = e?.sets.map((s) => s.kg).filter((v) => v != null) || [];
+      if (kgs.length) pts.push([short(l.date), Math.max(...kgs)]);
+    });
+    if (chartLoadInst) chartLoadInst.destroy();
+    const c1 = document.getElementById('trChartLoad');
+    if (c1) chartLoadInst = new Chart(c1, {
+      type: 'line',
+      data: { labels: pts.map((p) => p[0]), datasets: [{ data: pts.map((p) => p[1]), borderColor: '#7c83ff', backgroundColor: 'rgba(124,131,255,0.15)', fill: true, tension: 0.25, pointRadius: 4 }] },
+      options: base
+    });
+
+    const wts = logs.filter((l) => l.bodyWeight).map((l) => [short(l.date), l.bodyWeight]);
+    if (chartWeightInst) chartWeightInst.destroy();
+    const c2 = document.getElementById('trChartWeight');
+    if (c2) chartWeightInst = new Chart(c2, {
+      type: 'line',
+      data: { labels: wts.map((p) => p[0]), datasets: [{ data: wts.map((p) => p[1]), borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.12)', fill: true, tension: 0.25, pointRadius: 4 }] },
+      options: base
+    });
+  }
+
+  // =========================================================================
+  // EVENTOS
+  // =========================================================================
+  function setupEvents() {
+    const pane = document.getElementById('tab-treino');
+    if (!pane) return;
+
+    pane.addEventListener('change', (ev) => {
+      const t = ev.target;
+      if (t.id === 'trDate') { curDate = t.value || today(); draft = null; render(); }
+      else if (t.id === 'trTreino') { curTreino = t.value; draft = null; render(); }
+      else if (t.id === 'trChartExercise') { chartExercise = t.value; renderCharts(); }
+    });
+
+    pane.addEventListener('input', (ev) => {
+      const t = ev.target;
+      if (t.dataset.field) {
+        const log = touch();
+        const f = t.dataset.field;
+        log[f] = ['bodyWeight', 'sleepHours', 'effort'].includes(f) ? parseNum(t.value) : t.value;
+        if (f === 'sleepHours' && log.sleepHours != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[log.date] = log.sleepHours; }
+        return;
+      }
+      const card = t.closest('.tr-ex');
+      if (!card) return;
+      const log = touch();
+      const e = log.exercises[Number(card.dataset.ex)];
+      if (!e) return;
+      if (t.dataset.exfield === 'name') e.name = t.value;
+      if (t.dataset.setfield) {
+        const s = e.sets[Number(t.closest('.tr-set').dataset.set)];
+        if (s) s[t.dataset.setfield] = parseNum(t.value);
+      }
+    });
+
+    pane.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-tr]');
+      if (!btn) return;
+      const action = btn.dataset.tr;
+      const card = btn.closest('.tr-ex');
+      const idx = card ? Number(card.dataset.ex) : -1;
+
+      if (action === 'rest') {
+        const e = currentLog().exercises[idx];
+        startRest(Number(e?.rest) || 90, e?.name || '');
+      } else if (action === 'add-set') {
+        const e = touch().exercises[idx];
+        const last = e.sets[e.sets.length - 1];
+        e.sets.push({ reps: last?.reps ?? null, kg: last?.kg ?? null });
+        render();
+      } else if (action === 'del-set') {
+        const e = touch().exercises[idx];
+        e.sets.pop();
+        render();
+      } else if (action === 'del-ex') {
+        const e = currentLog().exercises[idx];
+        const ok = window.uiConfirm ? await uiConfirm(`Remover "${e?.name}" deste registro?`) : confirm('Remover exercício?');
+        if (!ok) return;
+        touch().exercises.splice(idx, 1);
+        render();
+      } else if (action === 'add-ex') {
+        const name = window.uiPrompt ? await uiPrompt('Nome do exercício', { placeholder: 'Ex.: Tríceps na polia' }) : prompt('Nome do exercício');
+        if (!name) return;
+        touch().exercises.push({ name: String(name).trim(), rest: 60, sets: [{ reps: null, kg: null }, { reps: null, kg: null }, { reps: null, kg: null }] });
+        render();
+      } else if (action === 'delete') {
+        const log = findLog(curDate, curTreino);
+        if (!log) return;
+        const ok = window.uiConfirm ? await uiConfirm(`Excluir o registro de ${fmtDateBR(log.date)} (Treino ${log.treino})? Isso não pode ser desfeito.`) : confirm('Excluir registro?');
+        if (!ok) return;
+        fitness().logs = fitness().logs.filter((l) => l !== log);
+        await saveState({ render: false });
+        draft = null; render();
+        toast('Registro excluído');
+      } else if (action === 'open') {
+        const log = fitness().logs.find((l) => l.id === btn.dataset.id);
+        if (!log) return;
+        curDate = log.date; curTreino = log.treino; draft = null;
+        render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (action === 'pdf') {
+        const log = btn.dataset.id ? fitness().logs.find((l) => l.id === btn.dataset.id) : findLog(curDate, curTreino);
+        if (log) exportPdf(log);
+      }
+    });
+
+    document.addEventListener('shown.bs.tab', (e) => {
+      if (e.target?.getAttribute('data-bs-target') === '#tab-treino') render();
+    });
+  }
+
+  // =========================================================================
+  // TIMER DE DESCANSO
+  // =========================================================================
+  let restEnd = 0, restInterval = null, restLabel = '';
+
+  function ensureRestBar() {
+    let bar = document.getElementById('trRestBar');
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.id = 'trRestBar';
+    bar.className = 'tr-rest-bar';
+    bar.innerHTML = `
+      <i class="bi bi-stopwatch"></i>
+      <div class="tr-rest-info"><div class="tr-rest-time" id="trRestTime">0:00</div><div class="tr-rest-label" id="trRestLabel"></div></div>
+      <button type="button" class="btn btn-outline-nexus btn-sm" id="trRestPlus">+15s</button>
+      <button type="button" class="btn btn-outline-nexus btn-sm" id="trRestStop"><i class="bi bi-x-lg"></i></button>`;
+    document.body.appendChild(bar);
+    bar.querySelector('#trRestPlus').addEventListener('click', () => { restEnd += 15000; tickRest(); });
+    bar.querySelector('#trRestStop').addEventListener('click', stopRest);
+    return bar;
+  }
+
+  function startRest(seconds, name) {
+    const bar = ensureRestBar();
+    restEnd = Date.now() + seconds * 1000;
+    restLabel = name ? `Descanso · ${name}` : 'Descanso';
+    document.getElementById('trRestLabel').textContent = restLabel;
+    const nav = document.getElementById('mobileBottomNav');
+    bar.style.bottom = nav && nav.offsetHeight && getComputedStyle(nav).display !== 'none' ? `${nav.offsetHeight + 10}px` : '16px';
+    bar.classList.add('show');
+    clearInterval(restInterval);
+    restInterval = setInterval(tickRest, 250);
+    tickRest();
+    unlockAudio();
+  }
+
+  function tickRest() {
+    const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000));
+    const el = document.getElementById('trRestTime');
+    if (el) el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (left <= 0 && restInterval) {
+      clearInterval(restInterval); restInterval = null;
+      haptic([300, 150, 300, 150, 300]);
+      beep();
+      toast('Descanso acabou! Bora para a próxima série 💪', 'success');
+      setTimeout(() => document.getElementById('trRestBar')?.classList.remove('show'), 2500);
+    }
+  }
+
+  function stopRest() {
+    clearInterval(restInterval); restInterval = null;
+    document.getElementById('trRestBar')?.classList.remove('show');
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && restInterval) tickRest(); });
+
+  let audioCtx = null;
+  function unlockAudio() {
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch {}
+  }
+  function beep() {
+    try {
+      unlockAudio();
+      [0, 0.35, 0.7].forEach((t) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.frequency.value = 880; o.type = 'sine';
+        g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.3, audioCtx.currentTime + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.25);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.3);
+      });
+    } catch {}
+  }
+
+  // =========================================================================
+  // PDF
+  // =========================================================================
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Falha ao carregar ' + src));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensurePdfLibs() {
+    if (!window.jspdf) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    const probe = new window.jspdf.jsPDF();
+    if (typeof probe.autoTable !== 'function') await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  }
+
+  const joinUnique = (arr, suffix = '') => {
+    const vals = arr.filter((v) => v != null && v !== '');
+    if (!vals.length) return '–';
+    return new Set(vals).size === 1 ? `${fmtNum(vals[0])}${suffix}` : vals.map(fmtNum).join(' / ') + suffix;
+  };
+
+  async function exportPdf(log) {
+    try {
+      toast('Gerando PDF…');
+      await ensurePdfLibs();
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+      const plan = fitness().plan[log.treino] || { title: '' };
+      const left = 18;
+
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+      doc.text(`Registro de treino – ${fmtDateBR(log.date)}`, left, 22);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
+      doc.text(`Treino ${log.treino} – ${plan.title} · ${weekday(log.date)}`, left, 29);
+      doc.setTextColor(0);
+
+      const info = [];
+      if (log.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(log.bodyWeight)} kg`]);
+      if (log.sleepHours != null) info.push(['Sono (noite anterior)', `${fmtNum(log.sleepHours)} h`]);
+      if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
+      if (log.supplements) info.push(['Suplementos', log.supplements]);
+      if (log.pain) info.push(['Dor / desconforto', log.pain]);
+
+      const tableStyle = { font: 'helvetica', fontSize: 10, cellPadding: 2.4, lineColor: [181, 181, 181], lineWidth: 0.2, textColor: 20 };
+      let y = 35;
+      if (info.length) {
+        doc.autoTable({ startY: y, body: info, theme: 'grid', styles: tableStyle, margin: { left, right: left },
+          columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
+        y = doc.lastAutoTable.finalY + 8;
+      }
+
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+      doc.text('Exercícios', left, y); y += 3;
+      const rows = log.exercises.map((e) => [
+        e.name, String(e.sets.length), joinUnique(e.sets.map((s) => s.reps)),
+        joinUnique(e.sets.map((s) => s.kg), ' kg'), e.rest ? fmtRest(Number(e.rest)).replace(/^(\d+):00$/, '$1 min') : '–'
+      ]);
+      doc.autoTable({
+        startY: y, head: [['Exercício', 'Séries', 'Reps', 'Carga', 'Descanso']], body: rows, theme: 'grid',
+        styles: tableStyle, margin: { left, right: left },
+        headStyles: { fillColor: [227, 227, 227], textColor: 20, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [247, 247, 247] },
+        columnStyles: { 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center' }, 4: { halign: 'center' } }
+      });
+      y = doc.lastAutoTable.finalY + 8;
+
+      if (log.notes) {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+        doc.text('Observações', left, y); y += 6;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        const lines = doc.splitTextToSize(log.notes, 210 - left * 2);
+        doc.text(lines, left, y);
+      }
+
+      doc.setFontSize(8); doc.setTextColor(140);
+      doc.text('Gerado pelo Nexus', left, 287);
+      doc.save(`Treino ${log.date} - Treino ${log.treino}.pdf`);
+    } catch (e) {
+      console.error(e);
+      toast('Não consegui gerar o PDF. Confira a internet e tente de novo.', 'error');
+    }
+  }
+
+  // =========================================================================
+  // INÍCIO
+  // =========================================================================
+  window.addEventListener('DOMContentLoaded', () => {
+    setupLongPress();
+    setupEvents();
+    applyVisibility();
+  });
+
+  window.NexusTreino = { render, toggleVisibility, exportPdf, startRest };
+})();

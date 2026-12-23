@@ -999,3 +999,28 @@ body.oled-mode .pomodoro-display { font-size: clamp(4.8rem, 18vw, 9rem); text-sh
 
 .btn-link { text-decoration: none; color: var(--accent); }
 .btn-link:hover { text-decoration: underline; }
+
+/* =========================================================================
+   TREINO (aba escondida)
+   ========================================================================= */
+#mainAppHeader .brand { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.tr-ex-name { background: transparent; border-color: transparent; color: var(--text); padding-left: 0; }
+.tr-ex-name:focus { background: var(--surface-inset); border-color: var(--border-strong); padding-left: 0.5rem; }
+.tr-sets { display: flex; flex-direction: column; gap: 6px; }
+.tr-set { display: grid; grid-template-columns: 52px 1fr 1fr; gap: 8px; align-items: center; }
+.tr-set-head { font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.tr-set-n { text-align: center; color: var(--text-muted); font-weight: 600; }
+.tr-set input { text-align: center; }
+.tr-hist + .tr-hist { border-top: 1px solid var(--border); }
+.tr-rest-bar {
+  position: fixed; left: 50%; transform: translate(-50%, 20px); bottom: 16px; z-index: 1080;
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45); opacity: 0; pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease; min-width: 260px;
+}
+.tr-rest-bar.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.tr-rest-bar > .bi { font-size: 1.4rem; color: var(--accent); }
+.tr-rest-info { flex: 1; min-width: 0; }
+.tr-rest-time { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.tr-rest-label { font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
