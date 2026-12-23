@@ -101,6 +101,7 @@
       if (!f.plan[k]) f.plan[k] = planFromDefault()[k];
       f.plan[k].exercises = Array.isArray(f.plan[k].exercises) ? f.plan[k].exercises : [];
     });
+    if (!f.appliedOps || typeof f.appliedOps !== 'object') f.appliedOps = {};
     f.logs = Array.isArray(f.logs) ? f.logs : (f.logs && typeof f.logs === 'object' ? Object.values(f.logs) : []);
     f.logs.forEach((l) => {
       l.exercises = Array.isArray(l.exercises) ? l.exercises : [];
@@ -428,8 +429,8 @@
   // Os PDFs são montados na hora a partir dos dados, então estão sempre atualizados.
   function reportsView() {
     const logs = sortedLogs();
-    if (!logs.length) return '<div class="nexus-card p-4 text-secondary">Nenhum treino registrado ainda.</div>';
-    return `
+    if (!logs.length) return sheetCard() + '<div class="nexus-card p-4 text-secondary">Nenhum treino registrado ainda.</div>';
+    return sheetCard() + `
       <div class="d-flex gap-2 align-items-center mb-3">
         <div class="small text-secondary me-auto">${logs.length} ${logs.length === 1 ? 'relatório' : 'relatórios'} · toque para ver</div>
         <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf-all"><i class="bi bi-download"></i> Baixar todos (PDF)</button>
@@ -569,6 +570,16 @@
 
       if (action === 'view') {
         view = btn.dataset.v; render(); window.scrollTo({ top: 0 });
+      } else if (action === 'sheet-save') {
+        const v = (document.getElementById('trSheetUrl')?.value || '').trim();
+        if (v && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(v)) { toast('Esse não parece um link de planilha do Google.', 'error'); return; }
+        fitness().sheetCsvUrl = v;
+        await saveState({ render: false });
+        render();
+        toast(v ? 'Link salvo' : 'Planilha desconectada', 'success');
+        if (v) syncSheet({ manual: true });
+      } else if (action === 'sheet-sync') {
+        syncSheet({ manual: true });
       } else if (action === 'now') {
         const log = touch();
         log[btn.dataset.f] = nowHHMM();
@@ -619,7 +630,7 @@
     });
 
     document.addEventListener('shown.bs.tab', (e) => {
-      if (e.target?.getAttribute('data-bs-target') === '#tab-treino') render();
+      if (e.target?.getAttribute('data-bs-target') === '#tab-treino') { render(); syncSheet(); }
     });
   }
 
@@ -799,13 +810,157 @@
   }
 
   // =========================================================================
+  // PLANILHA DO CLAUDE
+  // O Claude escreve entradas numa planilha do Google ("Nexus – Entradas do Claude").
+  // A planilha é publicada como CSV e o link fica salvo em appState.fitness.sheetCsvUrl.
+  // Cada linha: ID | Data | Tipo | Dados (JSON) | Observação.
+  // Tipos: agua {ml}, sono {h}, treino {treino, campos..., exercises?}.
+  // Todas as entradas "definem" valores (não somam), então aplicar de novo não estraga nada.
+  // =========================================================================
+  let lastSyncAt = 0, syncing = false, lastSyncMsg = '';
+
+  function sheetCard() {
+    const url = fitness().sheetCsvUrl || '';
+    return `
+      <details class="nexus-card mb-3 tr-report" ${url ? '' : 'open'}>
+        <summary class="p-3 d-flex align-items-center gap-2">
+          <div class="me-auto">
+            <div class="fw-semibold"><i class="bi bi-table"></i> Planilha do Claude</div>
+            <div class="small text-secondary" id="trSheetStatus">${url ? esc(lastSyncMsg || 'Conectada') : 'Não conectada'}</div>
+          </div>
+          <i class="bi bi-chevron-down tr-report-chev"></i>
+        </summary>
+        <div class="px-3 pb-3">
+          <label class="form-label small mb-1" for="trSheetUrl">Link CSV publicado da planilha</label>
+          <input id="trSheetUrl" class="form-control form-control-sm mb-2" value="${esc(url)}" placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?…output=csv">
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="sheet-save">Salvar link</button>
+            <button type="button" class="btn btn-nexus btn-sm" data-tr="sheet-sync" ${url ? '' : 'disabled'}><i class="bi bi-arrow-repeat"></i> Sincronizar agora</button>
+          </div>
+        </div>
+      </details>`;
+  }
+
+  function parseCsv(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') q = false;
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x.trim() !== ''));
+  }
+
+  function normDate(d) {
+    d = String(d || '').trim();
+    let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(d);
+    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    return null;
+  }
+
+  const opKey = (id) => String(id).replace(/[.#$/[\]]/g, '_');
+  const LOG_FIELDS = ['bodyWeight', 'sleepHours', 'effort', 'pain', 'supplements', 'notes', 'startTime', 'endTime', 'cardioType', 'cardioMin', 'cardioKm'];
+
+  function applyOp(date, tipo, data) {
+    tipo = String(tipo || '').trim().toLowerCase();
+    if (tipo === 'agua' || tipo === 'água') {
+      appState.hydration = appState.hydration || {};
+      appState.hydration[date] = Math.max(0, Math.round(Number(data.ml) || 0));
+      return true;
+    }
+    if (tipo === 'sono') {
+      const h = Number(data.h);
+      if (isNaN(h)) return false;
+      appState.sleepLog = appState.sleepLog || {};
+      appState.sleepLog[date] = h;
+      fitness().logs.filter((l) => l.date === date).forEach((l) => { l.sleepHours = h; });
+      return true;
+    }
+    if (tipo === 'treino') {
+      const t = String(data.treino || '').toUpperCase();
+      if (!['A', 'B', 'C', 'D'].includes(t)) return false;
+      let log = findLog(date, t);
+      if (!log) {
+        log = buildDraft(date, t);
+        log.exercises = [];
+        fitness().logs.push(log);
+      }
+      LOG_FIELDS.forEach((k) => { if (k in data) log[k] = data[k]; });
+      if (Array.isArray(data.exercises)) {
+        log.exercises = data.exercises.map((e) => ({
+          name: String(e.name || ''), rest: Number(e.rest) || 60,
+          sets: Array.isArray(e.sets) ? e.sets.map((x) => ({ reps: x.reps ?? null, kg: x.kg ?? null })) : []
+        }));
+      }
+      if (log.sleepHours != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[date] = log.sleepHours; }
+      log.updatedAt = Date.now();
+      if (draft && draft.date === date && draft.treino === t) draft = null;
+      return true;
+    }
+    return false;
+  }
+
+  function setSheetStatus(msg) {
+    lastSyncMsg = msg;
+    const el = document.getElementById('trSheetStatus');
+    if (el) el.textContent = msg;
+  }
+
+  async function syncSheet({ manual = false } = {}) {
+    const url = fitness().sheetCsvUrl;
+    if (!url || syncing) return;
+    if (!manual && Date.now() - lastSyncAt < 60000) return;
+    syncing = true; lastSyncAt = Date.now();
+    try {
+      const res = await fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const rows = parseCsv(await res.text());
+      const applied = fitness().appliedOps;
+      let count = 0, bad = 0;
+      rows.slice(1).forEach(([id, date, tipo, dados]) => {
+        if (!id || applied[opKey(id)]) return;
+        const d = normDate(date);
+        let data = {};
+        try { data = dados ? JSON.parse(dados) : {}; } catch { bad++; return; }
+        if (d && applyOp(d, tipo, data)) { applied[opKey(id)] = Date.now(); count++; } else bad++;
+      });
+      const hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      setSheetStatus(`Sincronizada às ${hora}${count ? ` · ${count} nova(s)` : ''}${bad ? ` · ${bad} com erro` : ''}`);
+      if (count) {
+        await saveState({ render: false });
+        if (typeof updateHydrationUI === 'function') { try { updateHydrationUI(); } catch {} }
+        const pane = document.getElementById('tab-treino');
+        if (pane && pane.classList.contains('active') && !pane.contains(document.activeElement)) render();
+        toast(`${count} ${count === 1 ? 'entrada do Claude aplicada' : 'entradas do Claude aplicadas'}`, 'success');
+      } else if (manual) toast('Nada novo na planilha');
+    } catch (e) {
+      console.warn('[treino] planilha:', e);
+      setSheetStatus('Não consegui ler a planilha. Confira o link.');
+      if (manual) toast('Não consegui ler a planilha. Confira o link e a internet.', 'error');
+    } finally { syncing = false; }
+  }
+
+  // =========================================================================
   // INÍCIO
   // =========================================================================
   window.addEventListener('DOMContentLoaded', () => {
     setupLongPress();
     setupEvents();
     applyVisibility();
+    setTimeout(() => syncSheet(), 4000);
   });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSheet(); });
 
-  window.NexusTreino = { render, toggleVisibility, exportPdf, exportAllPdf, startRest };
+  window.NexusTreino = { render, toggleVisibility, exportPdf, exportAllPdf, startRest, syncSheet };
 })();
