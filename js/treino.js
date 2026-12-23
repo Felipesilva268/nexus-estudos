@@ -70,13 +70,12 @@
       id: 'w_seed_20261222',
       date: '2026-12-22',
       treino: 'A',
-      // Peso, sono, dor e suplementos ficam fora do código porque o repositório é público.
-      bodyWeight: null,
-      sleepHours: null,
+      bodyWeight: 115,
+      sleepHours: 5,
       effort: 7,
-      pain: '',
-      supplements: '',
-      notes: 'Primeiro treino de volta à academia (repetições fixas em 10).',
+      pain: 'Ombro esquerdo, muito pouco',
+      supplements: 'Creatina 6 g · Polivitamínico A–Z (Italiana)',
+      notes: 'Voltando à academia: repetições fixas em 10 nas primeiras semanas. Supino: fiz 3 séries (o plano tem 4). Tríceps francês trocado por tríceps na polia. Rosca direta feita na polia.',
       exercises: [
         ex('Supino reto com barra', [30, 40, 50], 120),
         ex('Remada curvada com barra', [30, 40, 50], 90),
