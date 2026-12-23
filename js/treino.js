@@ -172,6 +172,7 @@
   // REGISTRO (estado da tela)
   // =========================================================================
   let curDate = today();
+  let view = 'registrar';   // 'registrar' | 'relatorios'
   let curTreino = suggestTreino();
   let draft = null;          // registro que ainda não foi salvo
   let saveTimer = null;
@@ -258,12 +259,19 @@
   function render() {
     const pane = document.getElementById('tab-treino');
     if (!pane) return;
+    const header = `
+      <h2 class="section-title">Treino</h2>
+      <div class="tr-seg mb-3" role="tablist">
+        <button type="button" class="tr-seg-btn ${view === 'registrar' ? 'active' : ''}" data-tr="view" data-v="registrar"><i class="bi bi-pencil-square"></i> Registrar</button>
+        <button type="button" class="tr-seg-btn ${view === 'relatorios' ? 'active' : ''}" data-tr="view" data-v="relatorios"><i class="bi bi-file-earmark-text"></i> Relatórios <span class="tr-count">${fitness().logs.length}</span></button>
+      </div>`;
+    if (view === 'relatorios') { pane.innerHTML = header + reportsView(); return; }
+
     const plan = fitness().plan;
     const log = currentLog();
     const saved = log !== draft;
 
-    pane.innerHTML = `
-      <h2 class="section-title">Treino</h2>
+    pane.innerHTML = header + `
 
       <div class="nexus-card p-3 p-md-4 mb-3">
         <div class="row g-2 align-items-end">
@@ -324,9 +332,7 @@
           </div>
         </div>
       </div>
-
-      <h2 class="section-title sub">Histórico</h2>
-      <div class="nexus-card p-2 p-md-3 mb-5">${historyList()}</div>
+      <div class="mb-5"></div>
     `;
     renderCharts();
   }
@@ -358,21 +364,53 @@
       </div>`;
   }
 
-  function historyList() {
-    const logs = [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date) || b.treino.localeCompare(a.treino));
-    if (!logs.length) return '<div class="text-secondary small p-2">Nenhum treino registrado ainda.</div>';
-    return logs.map((l) => {
-      const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
-      return `
-        <div class="d-flex align-items-center gap-2 p-2 tr-hist">
+  const sortedLogs = () => [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date) || b.treino.localeCompare(a.treino));
+
+  // Relatórios: todos os registros salvos, para ver na tela ou baixar em PDF.
+  // Os PDFs são montados na hora a partir dos dados, então estão sempre atualizados.
+  function reportsView() {
+    const logs = sortedLogs();
+    if (!logs.length) return '<div class="nexus-card p-4 text-secondary">Nenhum treino registrado ainda.</div>';
+    return `
+      <div class="d-flex gap-2 align-items-center mb-3">
+        <div class="small text-secondary me-auto">${logs.length} ${logs.length === 1 ? 'relatório' : 'relatórios'} · toque para ver</div>
+        <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf-all"><i class="bi bi-download"></i> Baixar todos (PDF)</button>
+      </div>
+      ${logs.map(reportCard).join('')}
+      <div class="mb-5"></div>`;
+  }
+
+  function reportCard(l) {
+    const plan = fitness().plan[l.treino] || { title: '' };
+    const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
+    const info = [];
+    if (l.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(l.bodyWeight)} kg`]);
+    if (l.sleepHours != null) info.push(['Sono', `${fmtNum(l.sleepHours)} h`]);
+    if (l.effort != null) info.push(['Esforço (0–10)', String(l.effort)]);
+    if (l.supplements) info.push(['Suplementos', l.supplements]);
+    if (l.pain) info.push(['Dor / desconforto', l.pain]);
+    return `
+      <details class="nexus-card mb-2 tr-report">
+        <summary class="p-3 d-flex align-items-center gap-2">
           <div class="me-auto">
-            <div class="fw-semibold">${fmtDateBR(l.date)} · Treino ${esc(l.treino)}</div>
-            <div class="small text-secondary">${l.exercises.length} exercícios · ${sets} séries${l.effort != null ? ` · esforço ${l.effort}` : ''}${l.bodyWeight ? ` · ${fmtNum(l.bodyWeight)} kg` : ''}</div>
+            <div class="fw-semibold">${fmtDateBR(l.date)} · Treino ${esc(l.treino)} – ${esc(plan.title)}</div>
+            <div class="small text-secondary">${weekday(l.date)} · ${l.exercises.length} exercícios · ${sets} séries${l.effort != null ? ` · esforço ${l.effort}` : ''}</div>
           </div>
-          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="open" data-id="${esc(l.id)}">Abrir</button>
-          <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="pdf" data-id="${esc(l.id)}"><i class="bi bi-filetype-pdf"></i></button>
-        </div>`;
-    }).join('');
+          <i class="bi bi-chevron-down tr-report-chev"></i>
+        </summary>
+        <div class="px-3 pb-3">
+          ${info.length ? `<table class="tr-rtable mb-3">${info.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
+          <table class="tr-rtable tr-rtable-ex mb-3">
+            <thead><tr><th>Exercício</th><th>Sér.</th><th>Reps</th><th>Carga</th></tr></thead>
+            <tbody>${l.exercises.map((e) => `<tr><td>${esc(e.name)}</td><td>${e.sets.length}</td><td>${esc(joinUnique(e.sets.map((x) => x.reps)))}</td><td>${esc(joinUnique(e.sets.map((x) => x.kg), ' kg'))}</td></tr>`).join('')}</tbody>
+          </table>
+          ${l.notes ? `<div class="small mb-3"><b>Observações:</b> ${esc(l.notes)}</div>` : ''}
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf" data-id="${esc(l.id)}"><i class="bi bi-filetype-pdf"></i> Baixar PDF</button>
+            <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="open" data-id="${esc(l.id)}"><i class="bi bi-pencil"></i> Editar</button>
+          </div>
+        </div>
+      </details>`;
   }
 
   function allExerciseNames() {
@@ -468,7 +506,11 @@
       const card = btn.closest('.tr-ex');
       const idx = card ? Number(card.dataset.ex) : -1;
 
-      if (action === 'rest') {
+      if (action === 'view') {
+        view = btn.dataset.v; render(); window.scrollTo({ top: 0 });
+      } else if (action === 'pdf-all') {
+        exportAllPdf();
+      } else if (action === 'rest') {
         const e = currentLog().exercises[idx];
         startRest(Number(e?.rest) || 90, e?.name || '');
       } else if (action === 'add-set') {
@@ -503,7 +545,7 @@
       } else if (action === 'open') {
         const log = fitness().logs.find((l) => l.id === btn.dataset.id);
         if (!log) return;
-        curDate = log.date; curTreino = log.treino; draft = null;
+        curDate = log.date; curTreino = log.treino; draft = null; view = 'registrar';
         render(); window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (action === 'pdf') {
         const log = btn.dataset.id ? fitness().logs.find((l) => l.id === btn.dataset.id) : findLog(curDate, curTreino);
@@ -614,62 +656,82 @@
     return new Set(vals).size === 1 ? `${fmtNum(vals[0])}${suffix}` : vals.map(fmtNum).join(' / ') + suffix;
   };
 
+  // Desenha um registro na página atual do documento
+  function drawLog(doc, log) {
+    const plan = fitness().plan[log.treino] || { title: '' };
+    const left = 18;
+
+    doc.setTextColor(0);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text(`Registro de treino – ${fmtDateBR(log.date)}`, left, 22);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
+    doc.text(`Treino ${log.treino} – ${plan.title} · ${weekday(log.date)}`, left, 29);
+    doc.setTextColor(0);
+
+    const info = [];
+    if (log.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(log.bodyWeight)} kg`]);
+    if (log.sleepHours != null) info.push(['Sono (noite anterior)', `${fmtNum(log.sleepHours)} h`]);
+    if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
+    if (log.supplements) info.push(['Suplementos', log.supplements]);
+    if (log.pain) info.push(['Dor / desconforto', log.pain]);
+
+    const tableStyle = { font: 'helvetica', fontSize: 10, cellPadding: 2.4, lineColor: [181, 181, 181], lineWidth: 0.2, textColor: 20 };
+    let y = 35;
+    if (info.length) {
+      doc.autoTable({ startY: y, body: info, theme: 'grid', styles: tableStyle, margin: { left, right: left },
+        columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
+      y = doc.lastAutoTable.finalY + 8;
+    }
+
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.text('Exercícios', left, y); y += 3;
+    const rows = log.exercises.map((e) => [
+      e.name, String(e.sets.length), joinUnique(e.sets.map((s) => s.reps)),
+      joinUnique(e.sets.map((s) => s.kg), ' kg'), e.rest ? fmtRest(Number(e.rest)).replace(/^(\d+):00$/, '$1 min') : '–'
+    ]);
+    doc.autoTable({
+      startY: y, head: [['Exercício', 'Séries', 'Reps', 'Carga', 'Descanso']], body: rows, theme: 'grid',
+      styles: tableStyle, margin: { left, right: left },
+      headStyles: { fillColor: [227, 227, 227], textColor: 20, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [247, 247, 247] },
+      columnStyles: { 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center' }, 4: { halign: 'center' } }
+    });
+    y = doc.lastAutoTable.finalY + 8;
+
+    if (log.notes) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+      doc.text('Observações', left, y); y += 6;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      doc.text(doc.splitTextToSize(log.notes, 210 - left * 2), left, y);
+    }
+
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(140);
+    doc.text('Gerado pelo Nexus', left, 287);
+  }
+
   async function exportPdf(log) {
     try {
       toast('Gerando PDF…');
       await ensurePdfLibs();
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-      const plan = fitness().plan[log.treino] || { title: '' };
-      const left = 18;
-
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
-      doc.text(`Registro de treino – ${fmtDateBR(log.date)}`, left, 22);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
-      doc.text(`Treino ${log.treino} – ${plan.title} · ${weekday(log.date)}`, left, 29);
-      doc.setTextColor(0);
-
-      const info = [];
-      if (log.bodyWeight != null) info.push(['Peso corporal', `${fmtNum(log.bodyWeight)} kg`]);
-      if (log.sleepHours != null) info.push(['Sono (noite anterior)', `${fmtNum(log.sleepHours)} h`]);
-      if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
-      if (log.supplements) info.push(['Suplementos', log.supplements]);
-      if (log.pain) info.push(['Dor / desconforto', log.pain]);
-
-      const tableStyle = { font: 'helvetica', fontSize: 10, cellPadding: 2.4, lineColor: [181, 181, 181], lineWidth: 0.2, textColor: 20 };
-      let y = 35;
-      if (info.length) {
-        doc.autoTable({ startY: y, body: info, theme: 'grid', styles: tableStyle, margin: { left, right: left },
-          columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
-        y = doc.lastAutoTable.finalY + 8;
-      }
-
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-      doc.text('Exercícios', left, y); y += 3;
-      const rows = log.exercises.map((e) => [
-        e.name, String(e.sets.length), joinUnique(e.sets.map((s) => s.reps)),
-        joinUnique(e.sets.map((s) => s.kg), ' kg'), e.rest ? fmtRest(Number(e.rest)).replace(/^(\d+):00$/, '$1 min') : '–'
-      ]);
-      doc.autoTable({
-        startY: y, head: [['Exercício', 'Séries', 'Reps', 'Carga', 'Descanso']], body: rows, theme: 'grid',
-        styles: tableStyle, margin: { left, right: left },
-        headStyles: { fillColor: [227, 227, 227], textColor: 20, fontStyle: 'bold' },
-        alternateRowStyles: { fillColor: [247, 247, 247] },
-        columnStyles: { 1: { halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center' }, 4: { halign: 'center' } }
-      });
-      y = doc.lastAutoTable.finalY + 8;
-
-      if (log.notes) {
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-        doc.text('Observações', left, y); y += 6;
-        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-        const lines = doc.splitTextToSize(log.notes, 210 - left * 2);
-        doc.text(lines, left, y);
-      }
-
-      doc.setFontSize(8); doc.setTextColor(140);
-      doc.text('Gerado pelo Nexus', left, 287);
+      const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      drawLog(doc, log);
       doc.save(`Treino ${log.date} - Treino ${log.treino}.pdf`);
+    } catch (e) {
+      console.error(e);
+      toast('Não consegui gerar o PDF. Confira a internet e tente de novo.', 'error');
+    }
+  }
+
+  // Todos os registros num PDF só, um por página, do mais antigo para o mais novo
+  async function exportAllPdf() {
+    const logs = sortedLogs().reverse();
+    if (!logs.length) return;
+    try {
+      toast(`Gerando PDF com ${logs.length} ${logs.length === 1 ? 'treino' : 'treinos'}…`);
+      await ensurePdfLibs();
+      const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      logs.forEach((log, i) => { if (i) doc.addPage(); drawLog(doc, log); });
+      doc.save(`Treinos ${logs[0].date} a ${logs[logs.length - 1].date}.pdf`);
     } catch (e) {
       console.error(e);
       toast('Não consegui gerar o PDF. Confira a internet e tente de novo.', 'error');
@@ -685,5 +747,5 @@
     applyVisibility();
   });
 
-  window.NexusTreino = { render, toggleVisibility, exportPdf, startRest };
+  window.NexusTreino = { render, toggleVisibility, exportPdf, exportAllPdf, startRest };
 })();
