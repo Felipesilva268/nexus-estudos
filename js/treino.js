@@ -285,6 +285,7 @@
     }
     if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
     if (log.supplements) info.push(['Suplementos', log.supplements]);
+    if (log.caffeine) info.push(['Cafeína / energéticos', log.caffeine]);
     if (log.pain) info.push(['Dor / desconforto', log.pain]);
     return info;
   }
@@ -377,6 +378,8 @@
             <input class="form-control" data-field="pain" value="${esc(log.pain)}" placeholder="Nenhuma"></div>
           <div class="col-12 col-md-6"><label class="form-label small mb-1">Suplementos</label>
             <input class="form-control" data-field="supplements" value="${esc(log.supplements)}" placeholder="Creatina 6 g"></div>
+          <div class="col-12"><label class="form-label small mb-1">Cafeína / energéticos</label>
+            <input class="form-control" data-field="caffeine" value="${esc(log.caffeine || '')}" placeholder="Ex.: 1 Monster de manhã, 1 café"></div>
           <div class="col-12"><label class="form-label small mb-1">Observações</label>
             <textarea class="form-control" rows="2" data-field="notes" placeholder="Trocas de exercício, como se sentiu…">${esc(log.notes)}</textarea></div>
         </div>
@@ -879,7 +882,7 @@
   }
 
   const opKey = (id) => String(id).replace(/[.#$/[\]]/g, '_');
-  const LOG_FIELDS = ['bodyWeight', 'sleepHours', 'effort', 'pain', 'supplements', 'notes', 'startTime', 'endTime', 'cardioType', 'cardioMin', 'cardioKm'];
+  const LOG_FIELDS = ['bodyWeight', 'sleepHours', 'effort', 'pain', 'supplements', 'caffeine', 'notes', 'startTime', 'endTime', 'cardioType', 'cardioMin', 'cardioKm'];
 
   function applyOp(date, tipo, data) {
     tipo = String(tipo || '').trim().toLowerCase();
