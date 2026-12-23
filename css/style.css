@@ -1043,3 +1043,21 @@ body.oled-mode .pomodoro-display { font-size: clamp(4.8rem, 18vw, 9rem); text-sh
 .tr-rtable td { overflow-wrap: break-word; hyphens: auto; }
 .tr-rtable-ex { font-size: 0.8rem; }
 .tr-rtable-ex th { font-size: 0.78rem; white-space: nowrap; }
+
+/* ---------- Tela de login: sem conta, o resto do site fica escondido ---------- */
+.login-screen { display: none; }
+body.auth-locked { overflow: hidden; }
+body.auth-locked > *:not(.login-screen):not(.ui-toast-stack):not(#uiDialog),
+body.auth-locked > *:not(.login-screen):not(.ui-toast-stack):not(#uiDialog) * { visibility: hidden !important; }
+body.auth-locked > .login-screen {
+  position: fixed; inset: 0; z-index: 1070;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: var(--bg); overflow-y: auto;
+}
+.login-card { width: min(340px, 100%); text-align: center; }
+.login-card .brand-mark { width: 56px; height: 56px; margin: 0 auto 20px; font-size: 1.5rem; }
+.login-title { font-size: 1.5rem; font-weight: 650; margin-bottom: 6px; }
+.login-sub { color: var(--text-muted); margin-bottom: 24px; }
+.login-wait { color: var(--text-muted); margin: 0; min-height: 46px; }
+.login-error { color: var(--danger); font-size: 0.875rem; margin: 12px 0 0; }
+.login-card .google-btn { width: 100%; min-height: 46px; }

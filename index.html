@@ -29,7 +29,17 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body class="auth-locked">
+
+  <!-- ================= TELA DE LOGIN (controlada por js/cloud.js) ================= -->
+  <main class="login-screen" id="loginScreen">
+    <div class="login-card">
+      <div class="brand-mark">N</div>
+      <h1 class="login-title">Nexus Study</h1>
+      <p class="login-sub">Entre com sua conta para usar o site.</p>
+      <div id="loginAction" aria-live="polite"><p class="login-wait">Carregando…</p></div>
+    </div>
+  </main>
 
   <!-- ================= HEADER ================= -->
   <header class="nexus-header mb-4" id="mainAppHeader">

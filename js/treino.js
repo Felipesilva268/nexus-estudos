@@ -13,7 +13,7 @@
 
   // ---------- Plano padrão (nome, séries, repetições, descanso em segundos) ----------
   const DEFAULT_PLAN = {
-    A: { title: 'Superior', day: 'Segunda', exercises: [
+    A: { title: 'Superior', exercises: [
       ['Supino reto com barra', 4, '6-10', 120],
       ['Remada curvada com barra', 3, '8-10', 90],
       ['Desenvolvimento com halteres', 3, '8-12', 90],
@@ -22,7 +22,7 @@
       ['Tríceps francês na polia', 3, '10-12', 60],
       ['Crucifixo inverso na máquina', 3, '12-15', 60]
     ] },
-    B: { title: 'Inferior', day: 'Terça', exercises: [
+    B: { title: 'Inferior', exercises: [
       ['Agachamento livre', 4, '6-10', 120],
       ['Stiff', 3, '8-12', 90],
       ['Leg press 45°', 3, '10-12', 90],
@@ -30,7 +30,7 @@
       ['Panturrilha em pé', 4, '12-15', 60],
       ['Prancha', 3, '30-60 s', 60]
     ] },
-    C: { title: 'Superior', day: 'Quinta', exercises: [
+    C: { title: 'Superior', exercises: [
       ['Supino inclinado com halteres', 4, '8-12', 120],
       ['Barra fixa (ou graviton)', 4, '6-10', 90],
       ['Remada baixa no cabo', 3, '10-12', 90],
@@ -39,7 +39,7 @@
       ['Rosca martelo', 3, '10-12', 60],
       ['Tríceps testa', 3, '10-12', 60]
     ] },
-    D: { title: 'Inferior', day: 'Sexta', exercises: [
+    D: { title: 'Inferior', exercises: [
       ['Agachamento búlgaro', 3, '8-12/perna', 120],
       ['Elevação pélvica', 4, '8-12', 90],
       ['Cadeira extensora', 3, '12-15', 60],
@@ -58,7 +58,7 @@
   function planFromDefault() {
     const plan = {};
     Object.entries(DEFAULT_PLAN).forEach(([k, v]) => {
-      plan[k] = { title: v.title, day: v.day, exercises: v.exercises.map(([name, sets, reps, rest]) => ({ name, sets, reps, rest })) };
+      plan[k] = { title: v.title, exercises: v.exercises.map(([name, sets, reps, rest]) => ({ name, sets, reps, rest })) };
     });
     return plan;
   }
@@ -174,14 +174,22 @@
   // =========================================================================
   let curDate = today();
   let view = 'registrar';   // 'registrar' | 'relatorios'
-  let curTreino = suggestTreino();
+  let curTreino = 'A';
+  let picked = false;        // true quando o treino foi escolhido na mão
   let draft = null;          // registro que ainda não foi salvo
   let saveTimer = null;
   let chartLoadInst = null, chartWeightInst = null, chartExercise = null;
 
-  function suggestTreino() {
-    const map = { 1: 'A', 2: 'B', 4: 'C', 5: 'D' };
-    return map[new Date().getDay()] || 'A';
+  // Os treinos não têm dia fixo: se já existe registro na data, abre ele;
+  // senão, sugere o treino que está há mais tempo sem ser feito.
+  function suggestTreino(date) {
+    const keys = ['A', 'B', 'C', 'D'];
+    const logs = fitness().logs;
+    const sameDay = logs.filter((l) => l.date === date && keys.includes(l.treino))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (sameDay.length) return sameDay[0].treino;
+    const last = (k) => logs.reduce((m, l) => (l.treino === k && l.date < date && l.date > m ? l.date : m), '');
+    return keys.reduce((best, k) => (last(k) < last(best) ? k : best));
   }
 
   const fitness = () => normalizeFitness(appState).fitness;
@@ -296,6 +304,7 @@
       </div>`;
     if (view === 'relatorios') { pane.innerHTML = header + reportsView(); return; }
 
+    if (!picked) curTreino = suggestTreino(curDate);
     const plan = fitness().plan;
     const log = currentLog();
     const saved = log !== draft;
@@ -311,7 +320,7 @@
           <div class="col-6 col-md-4">
             <label class="form-label small mb-1" for="trTreino">Treino</label>
             <select id="trTreino" class="form-select">
-              ${['A', 'B', 'C', 'D'].map((k) => `<option value="${k}" ${k === curTreino ? 'selected' : ''}>${k} – ${esc(plan[k].title)} (${esc(plan[k].day)})</option>`).join('')}
+              ${['A', 'B', 'C', 'D'].map((k) => `<option value="${k}" ${k === curTreino ? 'selected' : ''}>${k} – ${esc(plan[k].title)}</option>`).join('')}
             </select>
           </div>
           <div class="col-12 col-md-5 d-flex gap-2 justify-content-md-end align-items-center">
@@ -527,8 +536,8 @@
 
     pane.addEventListener('change', (ev) => {
       const t = ev.target;
-      if (t.id === 'trDate') { curDate = t.value || today(); draft = null; render(); }
-      else if (t.id === 'trTreino') { curTreino = t.value; draft = null; render(); }
+      if (t.id === 'trDate') { curDate = t.value || today(); picked = false; draft = null; render(); }
+      else if (t.id === 'trTreino') { curTreino = t.value; picked = true; draft = null; render(); }
       else if (t.id === 'trChartExercise') { chartExercise = t.value; renderCharts(); }
     });
 
@@ -621,7 +630,7 @@
       } else if (action === 'open') {
         const log = fitness().logs.find((l) => l.id === btn.dataset.id);
         if (!log) return;
-        curDate = log.date; curTreino = log.treino; draft = null; view = 'registrar';
+        curDate = log.date; curTreino = log.treino; picked = true; draft = null; view = 'registrar';
         render(); window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (action === 'pdf') {
         const log = btn.dataset.id ? fitness().logs.find((l) => l.id === btn.dataset.id) : findLog(curDate, curTreino);
@@ -920,6 +929,7 @@
   async function syncSheet({ manual = false } = {}) {
     const url = fitness().sheetCsvUrl;
     if (!url || syncing) return;
+    if (!window.NexusCloud || !NexusCloud.isSignedIn()) return;
     if (!manual && Date.now() - lastSyncAt < 60000) return;
     syncing = true; lastSyncAt = Date.now();
     try {
@@ -958,8 +968,9 @@
     setupLongPress();
     setupEvents();
     applyVisibility();
-    setTimeout(() => syncSheet(), 4000);
   });
+  // Só depois do login e dos dados da nuvem carregados
+  document.addEventListener('nexus:ready', () => syncSheet());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSheet(); });
 
   window.NexusTreino = { render, toggleVisibility, exportPdf, exportAllPdf, startRest, syncSheet };

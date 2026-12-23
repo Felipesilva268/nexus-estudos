@@ -24,6 +24,8 @@
   const DEVICE_KEY = 'NEXUS_DEVICE_ID';
   const PUSH_DELAY_MS = 1200;
 
+  const GOOGLE_ICON = '<svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
   let auth = null;
   let db = null;
   let currentUser = null;
@@ -144,6 +146,9 @@
     if (!firstSnapshotHandled) {
       firstSnapshotHandled = true;
       await reconcileOnLogin(remote);
+      if (!currentUser) return;
+      setLocked(false);
+      document.dispatchEvent(new Event('nexus:ready'));
       return;
     }
 
@@ -166,9 +171,11 @@
 
     if (!remote) {
       if (owner && owner !== uid) {
-        const keep = await uiConfirm(`Esta conta ainda não tem dados na nuvem. Copiar os dados deste navegador (${summarize(appState)}) para ela?`,
-          { title: 'Primeiro acesso', okLabel: 'Copiar para a conta', cancelLabel: 'Começar do zero', noClose: true });
-        if (!keep) { appState = getDefaultState(); appState.lastUpdated = Date.now(); localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); updateAllUI(); }
+        // Navegador era de outra conta: esta começa do zero, sem ver os dados da anterior
+        appState = getDefaultState();
+        appState.lastUpdated = Date.now();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        updateAllUI();
       }
       setOwner(uid);
       if (!appState.lastUpdated) appState.lastUpdated = Date.now();
@@ -230,10 +237,12 @@
       }
     } catch (err) {
       console.error(err);
+      if (!auth) { setStatus('error', 'Não consegui carregar o login. Confira a internet e tente de novo.'); return; }
       const msg = err && err.code === 'auth/unauthorized-domain'
         ? 'Este endereço não está autorizado no Firebase (Authentication → Domínios autorizados).'
         : 'Não foi possível entrar com o Google.';
-      uiToast(msg, { type: 'error', timeout: 7000 });
+      if (locked) renderLogin(msg);
+      else uiToast(msg, { type: 'error', timeout: 7000 });
     }
   }
 
@@ -268,6 +277,7 @@
   let firebasePromise = null;
   function ensureFirebase() {
     if (firebasePromise) return firebasePromise;
+    setStatus('loading');
     firebasePromise = (async () => {
       await loadScript(`${SDK_BASE}/firebase-app-compat.js`);
       await loadScript(`${SDK_BASE}/firebase-auth-compat.js`);
@@ -283,6 +293,8 @@
       });
       auth.onAuthStateChanged(onAuthChanged);
     })();
+    // Se falhar (ex.: sem internet), a próxima tentativa carrega de novo
+    firebasePromise.catch(() => { firebasePromise = null; });
     return firebasePromise;
   }
 
@@ -290,7 +302,12 @@
     if (stateRef) { stateRef.off(); stateRef = null; }
     currentUser = user || null;
     firstSnapshotHandled = false;
-    if (!user) { setStatus('signed-out'); return; }
+    if (!user) { setLocked(true); setStatus('signed-out'); return; }
+    // Dados deste navegador são desta conta (ou de ninguém): abre já, inclusive sem internet.
+    // Se eram de outra conta, só abre depois de carregar os dados certos.
+    let owner = null;
+    try { owner = localStorage.getItem(OWNER_KEY); } catch {}
+    setLocked(Boolean(owner && owner !== user.uid));
     setStatus('connecting');
     stateRef = db.ref(`users/${user.uid}/state`);
     stateRef.on('value', handleSnapshot, (err) => {
@@ -308,9 +325,37 @@
       await ensureFirebase();
     } catch (err) {
       console.error(err);
-      setStatus('error', 'Sem internet para carregar a nuvem. Seus dados seguem salvos neste navegador.');
+      setStatus('error', 'Não consegui carregar o login. Confira a internet e tente de novo.');
     }
   }
+
+  // ---------- Tela de login ----------
+  // Bloqueia só a tela; quem protege os dados na nuvem são as regras do banco.
+  let locked = true;
+  function setLocked(value) {
+    locked = value;
+    document.body.classList.toggle('auth-locked', value);
+    renderLogin();
+  }
+
+  function renderLogin(error = '') {
+    const box = document.getElementById('loginAction');
+    if (!box || !locked) return;
+    const waiting = !error && ['idle', 'loading', 'connecting', 'saving', 'offline'].includes(status);
+    const msg = error || (status === 'error' ? statusDetail : status === 'disabled' ? 'O login ainda não foi configurado neste site.' : '');
+    if (waiting) {
+      box.innerHTML = `<p class="login-wait">${currentUser ? 'Carregando seus dados…' : 'Carregando…'}</p>`;
+      return;
+    }
+    box.innerHTML = `
+      ${status === 'disabled' ? '' : `<button type="button" class="btn google-btn" onclick="NexusCloud.signIn()">${GOOGLE_ICON} Entrar com Google</button>`}
+      ${msg ? `<p class="login-error">${esc(msg)}</p>` : ''}`;
+  }
+
+  // Com a tela bloqueada, os atalhos de teclado do app não funcionam
+  window.addEventListener('keydown', (e) => {
+    if (locked && !e.target.closest?.('#loginScreen, #uiDialog')) e.stopImmediatePropagation();
+  }, true);
 
   // ---------- Interface (menu ⚙ e botão do header) ----------
   let statusDetail = '';
@@ -318,6 +363,7 @@
     status = next;
     statusDetail = detail;
     renderCloudUI();
+    renderLogin();
   }
 
   function timeAgo(ts) {
@@ -371,7 +417,7 @@
       <div class="d-flex gap-2 mt-2">
         ${!user && status !== 'disabled' && status !== 'loading'
           ? `<button type="button" class="btn btn-light btn-sm w-100 google-btn" onclick="NexusCloud.signIn()">
-               <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+               ${GOOGLE_ICON}
                Entrar com Google
              </button>` : ''}
         ${user ? `
