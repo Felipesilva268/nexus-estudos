@@ -303,7 +303,7 @@
       <h2 class="section-title">Treino</h2>
       <div class="tr-seg mb-3" role="tablist">
         <button type="button" class="tr-seg-btn ${view === 'registrar' ? 'active' : ''}" data-tr="view" data-v="registrar"><i class="bi bi-pencil-square"></i> Registrar</button>
-        <button type="button" class="tr-seg-btn ${view === 'relatorios' ? 'active' : ''}" data-tr="view" data-v="relatorios"><i class="bi bi-file-earmark-text"></i> Relatórios <span class="tr-count">${fitness().logs.length}</span></button>
+        <button type="button" class="tr-seg-btn ${view === 'relatorios' ? 'active' : ''}" data-tr="view" data-v="relatorios"><i class="bi bi-file-earmark-text"></i> Relatórios <span class="tr-count">${reportItems().length}</span></button>
       </div>`;
     if (view === 'relatorios') { pane.innerHTML = header + reportsView(); return; }
 
