@@ -385,8 +385,10 @@
             <input class="form-control" data-field="supplements" value="${esc(log.supplements)}" placeholder="Creatina 6 g"></div>
           <div class="col-6 col-md-3"><label class="form-label small mb-1">Passos no dia</label>
             <input class="form-control" inputmode="numeric" data-field="steps" value="${log.steps != null ? log.steps : ''}" placeholder="10000"></div>
-          <div class="col-12"><label class="form-label small mb-1">Cafeína / energéticos</label>
-            <input class="form-control" data-field="caffeine" value="${esc(log.caffeine || '')}" placeholder="Ex.: 1 Monster de manhã, 1 café"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Cafeína no dia (mg)</label>
+            <input class="form-control" inputmode="numeric" data-hfield="caffeineMg" value="${fmtNum((fitness().health[log.date] || {}).caffeineMg)}" placeholder="0"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Taurina no dia (mg)</label>
+            <input class="form-control" inputmode="numeric" data-hfield="taurineMg" value="${fmtNum((fitness().health[log.date] || {}).taurineMg)}" placeholder="0"></div>
           <div class="col-12"><label class="form-label small mb-1">Observações</label>
             <textarea class="form-control" rows="2" data-field="notes" placeholder="Trocas de exercício, como se sentiu…">${esc(log.notes)}</textarea></div>
         </div>
@@ -485,6 +487,8 @@
     if (h.bmr != null) comp.push(['Metabolismo basal', `${Number(h.bmr).toLocaleString('pt-BR')} kcal`]);
     if (comp.length && h.compositionTime) comp[0][1] += ` (medido às ${h.compositionTime})`;
     rows.push(...comp);
+    if (h.caffeineMg != null) rows.push(['Cafeína no dia', `${Number(h.caffeineMg).toLocaleString('pt-BR')} mg`]);
+    if (h.taurineMg != null) rows.push(['Taurina no dia', `${Number(h.taurineMg).toLocaleString('pt-BR')} mg`]);
     if (h.notes) rows.push(['Observações de saúde', h.notes]);
     return rows;
   }
@@ -579,6 +583,11 @@
       }
       html += `<div class="hl-title mb-2">Composição corporal</div>${bar}<div class="hl-grid mb-3">${comp.join('')}</div>`;
     }
+    const cons = [];
+    if (waterMl(date)) cons.push(tile('Água', big(fmtNum(Math.round(waterMl(date) / 100) / 10), ' L'), 'no dia'));
+    if (h.caffeineMg != null) cons.push(tile('Cafeína', big(Number(h.caffeineMg).toLocaleString('pt-BR'), ' mg'), 'no dia', h.caffeineMg > 400 ? 'hl-warn' : ''));
+    if (h.taurineMg != null) cons.push(tile('Taurina', big(Number(h.taurineMg).toLocaleString('pt-BR'), ' mg'), 'no dia'));
+    if (cons.length) html += `<div class="hl-title mb-2">Consumo do dia</div><div class="hl-grid mb-3">${cons.join('')}</div>`;
     if (h.notes) html += `<div class="small text-secondary mb-3">${esc(h.notes)}</div>`;
     return html;
   }
@@ -599,6 +608,7 @@
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Sono por noite (h)</div><div style="height:200px"><canvas id="hlChartSleep"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Passos por dia</div><div style="height:200px"><canvas id="hlChartSteps"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Gordura corporal (%)</div><div style="height:200px"><canvas id="hlChartFat"></canvas></div></div></div>
+        <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Cafeína por dia (mg)</div><div style="height:200px"><canvas id="hlChartCaf"></canvas></div></div></div>
       </div>`;
   }
 
@@ -626,6 +636,8 @@
       }));
     };
     const sk = days(sleep); mk('hlChartSleep', 'bar', sk, sk.map((d) => sleep[d]), '#8f86f5', ' h');
+    const caf = {}; Object.entries(H).forEach(([d, h]) => { if (h.caffeineMg != null) caf[d] = h.caffeineMg; });
+    const ck = days(caf); mk('hlChartCaf', 'bar', ck, ck.map((d) => caf[d]), '#f472b6', ' mg');
     const steps = {}; Object.entries(H).forEach(([d, h]) => { if (h.steps != null) steps[d] = h.steps; });
     fitness().logs.forEach((l) => { if (l.steps != null && steps[l.date] == null) steps[l.date] = l.steps; });
     const pk = days(steps); mk('hlChartSteps', 'bar', pk, pk.map((d) => steps[d]), '#34d399', ' passos');
@@ -819,6 +831,15 @@
 
     pane.addEventListener('input', (ev) => {
       const t = ev.target;
+      if (t.dataset.hfield) {
+        const f = fitness();
+        const d = currentLog().date;
+        f.health[d] = Object.assign({}, f.health[d] || {}, { [t.dataset.hfield]: parseNum(t.value) });
+        clearTimeout(saveTimer);
+        setSaved(false);
+        saveTimer = setTimeout(() => { saveState({ render: false }); setSaved(true); }, 500);
+        return;
+      }
       if (t.dataset.field) {
         const log = touch();
         const f = t.dataset.field;
