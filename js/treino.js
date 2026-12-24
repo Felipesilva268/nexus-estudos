@@ -466,6 +466,16 @@
     if (h.skinTemp != null) rows.push(['Temperatura da pele', `${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)} °C vs. referência`]);
     if (h.energyScore != null) rows.push(['Pontuação de energia', String(h.energyScore)]);
     if (h.steps != null) rows.push(['Passos', [Number(h.steps).toLocaleString('pt-BR'), h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')]);
+    const comp = [];
+    if (h.weight != null) comp.push(['Peso (balança/relógio)', `${fmtNum(h.weight)} kg`]);
+    if (h.fatPct != null) comp.push(['Gordura corporal', `${fmtNum(h.fatPct)}%`]);
+    if (h.fatMass != null) comp.push(['Massa gorda', `${fmtNum(h.fatMass)} kg`]);
+    if (h.muscle != null) comp.push(['Músculo esquelético', `${fmtNum(h.muscle)} kg`]);
+    if (h.bodyWater != null) comp.push(['Água corporal', `${fmtNum(h.bodyWater)} kg`]);
+    if (h.bmi != null) comp.push(['IMC', fmtNum(h.bmi)]);
+    if (h.bmr != null) comp.push(['Metabolismo basal', `${Number(h.bmr).toLocaleString('pt-BR')} kcal`]);
+    if (comp.length && h.compositionTime) comp[0][1] += ` (medido às ${h.compositionTime})`;
+    rows.push(...comp);
     if (h.notes) rows.push(['Observações de saúde', h.notes]);
     return rows;
   }
@@ -583,7 +593,10 @@
       options: base
     });
 
-    const wts = logs.filter((l) => l.bodyWeight).map((l) => [short(l.date), l.bodyWeight]);
+    const wMap = {};
+    logs.forEach((l) => { if (l.bodyWeight) wMap[l.date] = l.bodyWeight; });
+    Object.entries(fitness().health).forEach(([d, h]) => { if (h && h.weight) wMap[d] = h.weight; });
+    const wts = Object.keys(wMap).sort().map((d) => [short(d), wMap[d]]);
     if (chartWeightInst) chartWeightInst.destroy();
     const c2 = document.getElementById('trChartWeight');
     if (c2) chartWeightInst = new Chart(c2, {
