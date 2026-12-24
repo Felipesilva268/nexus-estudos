@@ -102,6 +102,7 @@
       f.plan[k].exercises = Array.isArray(f.plan[k].exercises) ? f.plan[k].exercises : [];
     });
     if (!f.appliedOps || typeof f.appliedOps !== 'object') f.appliedOps = {};
+    if (!f.health || typeof f.health !== 'object') f.health = {};   // saúde do dia (relógio), por data
     f.logs = Array.isArray(f.logs) ? f.logs : (f.logs && typeof f.logs === 'object' ? Object.values(f.logs) : []);
     f.logs.forEach((l) => {
       l.exercises = Array.isArray(l.exercises) ? l.exercises : [];
@@ -286,7 +287,7 @@
     if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
     if (log.supplements) info.push(['Suplementos', log.supplements]);
     if (log.caffeine) info.push(['Cafeína / energéticos', log.caffeine]);
-    if (log.steps != null) info.push(['Passos no dia', Number(log.steps).toLocaleString('pt-BR')]);
+    if (log.steps != null && !(fitness().health[log.date] || {}).steps) info.push(['Passos no dia', Number(log.steps).toLocaleString('pt-BR')]);
     if (log.pain) info.push(['Dor / desconforto', log.pain]);
     return info;
   }
@@ -438,19 +439,77 @@
       </div>`;
   }
 
+  // ---------- Saúde do dia (dados do relógio) ----------
+  const fmtMinTxt = (m) => (m == null ? null : m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, '0')}` : `${Math.round(m)} min`);
+  function healthRows(date) {
+    const h = fitness().health[date];
+    if (!h) return [];
+    const rows = [];
+    if (h.sleepReal != null || h.sleepStart) {
+      const parts = [];
+      if (h.sleepStart && h.sleepEnd) parts.push(`${h.sleepStart} – ${h.sleepEnd}`);
+      if (h.sleepReal != null) parts.push(`${fmtMinTxt(h.sleepReal)} de sono real`);
+      if (h.sleepTotal != null) parts.push(`${fmtMinTxt(h.sleepTotal)} no total`);
+      if (h.inBed != null) parts.push(`${fmtMinTxt(h.inBed)} na cama`);
+      rows.push(['Sono (noite anterior)', parts.join(' · ')]);
+    }
+    if (h.sleepScore != null || h.efficiency != null) {
+      rows.push(['Pontuação de sono', [h.sleepScore != null ? String(h.sleepScore) : '', h.efficiency != null ? `rendimento ${fmtNum(h.efficiency)}%` : ''].filter(Boolean).join(' · ')]);
+    }
+    const fases = [['Profundo', h.deep], ['REM', h.rem], ['Leve', h.light], ['Acordado', h.awake]].filter(([, v]) => v != null).map(([k, v]) => `${k} ${fmtMinTxt(v)}`);
+    if (fases.length) rows.push(['Fases do sono', fases.join(' · ')]);
+    if (h.latency != null) rows.push(['Latência do sono', fmtMinTxt(h.latency)]);
+    if (h.spo2Avg != null) rows.push(['Oxigênio no sono', `média ${fmtNum(h.spo2Avg)}%${h.spo2Below90 != null ? ` · ${fmtNum(h.spo2Below90)} min abaixo de 90%` : ''}`]);
+    if (h.hrSleep != null) rows.push(['Frequência cardíaca no sono', `${fmtNum(h.hrSleep)} bpm`]);
+    if (h.hrRest != null) rows.push(['Frequência cardíaca em repouso', `${fmtNum(h.hrRest)} bpm`]);
+    if (h.respRate != null) rows.push(['Respiração no sono', `${fmtNum(h.respRate)} por min`]);
+    if (h.skinTemp != null) rows.push(['Temperatura da pele', `${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)} °C vs. referência`]);
+    if (h.energyScore != null) rows.push(['Pontuação de energia', String(h.energyScore)]);
+    if (h.steps != null) rows.push(['Passos', [Number(h.steps).toLocaleString('pt-BR'), h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')]);
+    if (h.notes) rows.push(['Observações de saúde', h.notes]);
+    return rows;
+  }
+  const tableHtml = (rows) => `<table class="tr-rtable mb-3">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>`;
+
+  // Itens dos relatórios: treinos + dias só com dados de saúde (descanso)
+  function reportItems() {
+    const items = fitness().logs.map((l) => ({ kind: 'log', date: l.date, log: l }));
+    const withLog = new Set(fitness().logs.map((l) => l.date));
+    Object.keys(fitness().health).forEach((d) => { if (!withLog.has(d)) items.push({ kind: 'health', date: d }); });
+    return items.sort((a, b) => b.date.localeCompare(a.date) || (a.log && b.log ? b.log.treino.localeCompare(a.log.treino) : 0));
+  }
+
+  function healthCard(date) {
+    const rows = healthRows(date);
+    return `
+      <details class="nexus-card mb-2 tr-report">
+        <summary class="p-3 d-flex align-items-center gap-2">
+          <div class="me-auto">
+            <div class="fw-semibold">${fmtDateBR(date)} · Descanso</div>
+            <div class="small text-secondary">${weekday(date)} · saúde do dia</div>
+          </div>
+          <i class="bi bi-chevron-down tr-report-chev"></i>
+        </summary>
+        <div class="px-3 pb-3">
+          ${tableHtml(rows)}
+          <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf-health" data-date="${esc(date)}"><i class="bi bi-filetype-pdf"></i> Baixar PDF</button>
+        </div>
+      </details>`;
+  }
+
   const sortedLogs = () => [...fitness().logs].sort((a, b) => b.date.localeCompare(a.date) || b.treino.localeCompare(a.treino));
 
   // Relatórios: todos os registros salvos, para ver na tela ou baixar em PDF.
   // Os PDFs são montados na hora a partir dos dados, então estão sempre atualizados.
   function reportsView() {
-    const logs = sortedLogs();
+    const logs = reportItems();
     if (!logs.length) return sheetCard() + '<div class="nexus-card p-4 text-secondary">Nenhum treino registrado ainda.</div>';
     return sheetCard() + `
       <div class="d-flex gap-2 align-items-center mb-3">
         <div class="small text-secondary me-auto">${logs.length} ${logs.length === 1 ? 'relatório' : 'relatórios'} · toque para ver</div>
         <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf-all"><i class="bi bi-download"></i> Baixar todos (PDF)</button>
       </div>
-      ${logs.map(reportCard).join('')}
+      ${logs.map((it) => (it.kind === 'log' ? reportCard(it.log) : healthCard(it.date))).join('')}
       <div class="mb-5"></div>`;
   }
 
@@ -468,7 +527,8 @@
           <i class="bi bi-chevron-down tr-report-chev"></i>
         </summary>
         <div class="px-3 pb-3">
-          ${info.length ? `<table class="tr-rtable mb-3">${info.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
+          ${info.length ? tableHtml(info) : ''}
+          ${healthRows(l.date).length ? `<div class="small fw-semibold text-secondary mb-1">Saúde do dia (relógio)</div>${tableHtml(healthRows(l.date))}` : ''}
           <table class="tr-rtable tr-rtable-ex mb-3">
             <thead><tr><th>Exercício</th><th>Sér.</th><th>Reps</th><th>Carga</th></tr></thead>
             <tbody>${l.exercises.map((e) => `<tr><td>${esc(e.name)}</td><td>${e.sets.length}</td><td>${esc(joinUnique(e.sets.map((x) => x.reps)))}</td><td>${esc(joinUnique(e.sets.map((x) => x.kg), ' kg'))}</td></tr>`).join('')}</tbody>
@@ -599,6 +659,8 @@
         const log = touch();
         log[btn.dataset.f] = nowHHMM();
         render();
+      } else if (action === 'pdf-health') {
+        exportHealthPdf(btn.dataset.date);
       } else if (action === 'pdf-all') {
         exportAllPdf();
       } else if (action === 'rest') {
@@ -768,6 +830,7 @@
         columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
       y = doc.lastAutoTable.finalY + 8;
     }
+    y = drawHealth(doc, log.date, y, tableStyle);
 
     doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
     doc.text('Exercícios', left, y); y += 3;
@@ -795,6 +858,52 @@
     doc.text('Gerado pelo Nexus', left, 287);
   }
 
+  function drawHealth(doc, date, y, tableStyle) {
+    const rows = healthRows(date);
+    if (!rows.length) return y;
+    const left = 18;
+    doc.setTextColor(0);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.text('Saúde do dia (relógio)', left, y); y += 3;
+    doc.autoTable({ startY: y, body: rows, theme: 'grid', styles: tableStyle, margin: { left, right: left },
+      columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
+    return doc.lastAutoTable.finalY + 8;
+  }
+
+  // Página de um dia sem treino (só saúde)
+  function drawHealthDay(doc, date) {
+    const left = 18;
+    doc.setTextColor(0);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text(`Registro do dia – ${fmtDateBR(date)}`, left, 22);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90);
+    doc.text(`Dia de descanso · ${weekday(date)}`, left, 29);
+    const tableStyle = { font: 'helvetica', fontSize: 10, cellPadding: 2.4, lineColor: [181, 181, 181], lineWidth: 0.2, textColor: 20 };
+    const water = waterMl(date);
+    let y = 35;
+    if (water) {
+      doc.autoTable({ startY: y, body: [['Água no dia', `${fmtNum(Math.round(water / 100) / 10)} L`]], theme: 'grid', styles: tableStyle, margin: { left, right: left },
+        columnStyles: { 0: { fontStyle: 'bold', fillColor: [239, 239, 239], cellWidth: 55 } } });
+      y = doc.lastAutoTable.finalY + 8;
+    }
+    drawHealth(doc, date, y, tableStyle);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(140);
+    doc.text('Gerado pelo Nexus', left, 287);
+  }
+
+  async function exportHealthPdf(date) {
+    try {
+      toast('Gerando PDF…');
+      await ensurePdfLibs();
+      const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      drawHealthDay(doc, date);
+      doc.save(`Saude ${date}.pdf`);
+    } catch (e) {
+      console.error(e);
+      toast('Não consegui gerar o PDF. Confira a internet e tente de novo.', 'error');
+    }
+  }
+
   async function exportPdf(log) {
     try {
       toast('Gerando PDF…');
@@ -810,14 +919,14 @@
 
   // Todos os registros num PDF só, um por página, do mais antigo para o mais novo
   async function exportAllPdf() {
-    const logs = sortedLogs().reverse();
+    const logs = reportItems().reverse();
     if (!logs.length) return;
     try {
-      toast(`Gerando PDF com ${logs.length} ${logs.length === 1 ? 'treino' : 'treinos'}…`);
+      toast(`Gerando PDF com ${logs.length} ${logs.length === 1 ? 'dia' : 'dias'}…`);
       await ensurePdfLibs();
       const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
-      logs.forEach((log, i) => { if (i) doc.addPage(); drawLog(doc, log); });
-      doc.save(`Treinos ${logs[0].date} a ${logs[logs.length - 1].date}.pdf`);
+      logs.forEach((it, i) => { if (i) doc.addPage(); if (it.kind === 'log') drawLog(doc, it.log); else drawHealthDay(doc, it.date); });
+      doc.save(`Registros ${logs[0].date} a ${logs[logs.length - 1].date}.pdf`);
     } catch (e) {
       console.error(e);
       toast('Não consegui gerar o PDF. Confira a internet e tente de novo.', 'error');
@@ -892,6 +1001,12 @@
     if (tipo === 'agua' || tipo === 'água') {
       appState.hydration = appState.hydration || {};
       appState.hydration[date] = Math.max(0, Math.round(Number(data.ml) || 0));
+      return true;
+    }
+    if (tipo === 'saude' || tipo === 'saúde') {
+      const f = fitness();
+      f.health[date] = Object.assign({}, f.health[date] || {}, data);
+      if (data.sleepReal != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[date] = Math.round(data.sleepReal / 6) / 10; }
       return true;
     }
     if (tipo === 'sono') {
