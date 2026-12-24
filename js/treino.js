@@ -180,6 +180,7 @@
   let draft = null;          // registro que ainda não foi salvo
   let saveTimer = null;
   let chartLoadInst = null, chartWeightInst = null, chartExercise = null;
+  let healthDate = null, hlCharts = [];
 
   // Os treinos não têm dia fixo: se já existe registro na data, abre ele;
   // senão, sugere o treino que está há mais tempo sem ser feito.
@@ -303,9 +304,11 @@
       <h2 class="section-title">Treino</h2>
       <div class="tr-seg mb-3" role="tablist">
         <button type="button" class="tr-seg-btn ${view === 'registrar' ? 'active' : ''}" data-tr="view" data-v="registrar"><i class="bi bi-pencil-square"></i> Registrar</button>
+        <button type="button" class="tr-seg-btn ${view === 'saude' ? 'active' : ''}" data-tr="view" data-v="saude"><i class="bi bi-heart-pulse"></i> Saúde</button>
         <button type="button" class="tr-seg-btn ${view === 'relatorios' ? 'active' : ''}" data-tr="view" data-v="relatorios"><i class="bi bi-file-earmark-text"></i> Relatórios <span class="tr-count">${reportItems().length}</span></button>
       </div>`;
     if (view === 'relatorios') { pane.innerHTML = header + reportsView(); return; }
+    if (view === 'saude') { pane.innerHTML = header + healthView(); renderHealthCharts(); return; }
 
     if (!picked) curTreino = suggestTreino(curDate);
     const plan = fitness().plan;
@@ -406,6 +409,12 @@
             <div style="height: 240px;"><canvas id="trChartWeight"></canvas></div>
           </div>
         </div>
+        <div class="col-12">
+          <div class="nexus-card p-3 p-md-4">
+            <h5 class="fw-bold mb-2 text-info">Volume por treino (kg)</h5>
+            <div style="height: 220px;"><canvas id="trChartVolume"></canvas></div>
+          </div>
+        </div>
       </div>
       <div class="mb-5"></div>
     `;
@@ -489,11 +498,147 @@
     return items.sort((a, b) => b.date.localeCompare(a.date) || (a.log && b.log ? b.log.treino.localeCompare(a.log.treino) : 0));
   }
 
+  // ---------- Painel visual de saúde ----------
+  const STAGES = [
+    ['awake', 'Acordado', '#ff7a95'],
+    ['rem', 'REM', '#b3a8ff'],
+    ['light', 'Leve', '#8f86f5'],
+    ['deep', 'Profundo', '#5b4ee8']
+  ];
+  const tile = (label, value, sub, extra = '') => `
+    <div class="hl-tile ${extra}">
+      <div class="hl-k">${label}</div>
+      <div class="hl-v">${value}</div>
+      ${sub ? `<div class="hl-sub">${sub}</div>` : ''}
+    </div>`;
+  const big = (n, unit) => `${esc(String(n))}${unit ? `<span class="hl-u">${unit}</span>` : ''}`;
+
+  function healthPanel(date) {
+    const h = fitness().health[date];
+    if (!h) return '';
+    let html = '';
+
+    // Destaques
+    const tops = [];
+    if (h.sleepReal != null) tops.push(tile('Sono real', big(fmtMinTxt(h.sleepReal)), h.sleepStart && h.sleepEnd ? `${esc(h.sleepStart)} → ${esc(h.sleepEnd)}` : ''));
+    if (h.sleepScore != null) tops.push(tile('Pontuação de sono', big(h.sleepScore, '/100'), h.efficiency != null ? `rendimento ${fmtNum(h.efficiency)}%` : ''));
+    if (h.energyScore != null) tops.push(tile('Energia', big(h.energyScore, '/100'), 'pontuação do dia'));
+    if (h.steps != null) tops.push(tile('Passos', big(Number(h.steps).toLocaleString('pt-BR')), [h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')));
+    if (tops.length) html += `<div class="hl-grid mb-3">${tops.join('')}</div>`;
+
+    // Fases do sono
+    const st = STAGES.filter(([k]) => h[k] != null);
+    if (st.length) {
+      const total = st.reduce((n, [k]) => n + Number(h[k]), 0) || 1;
+      const segs = STAGES.slice().reverse().filter(([k]) => h[k] != null)
+        .map(([k, name, c]) => `<div class="hl-seg" style="flex:${h[k]};background:${c}" title="${name}: ${fmtMinTxt(h[k])} (${Math.round((h[k] / total) * 100)}%)"></div>`).join('');
+      html += `
+        <div class="hl-card mb-3">
+          <div class="d-flex justify-content-between align-items-baseline mb-2">
+            <div class="hl-title">Fases do sono</div>
+            <div class="hl-sub">${h.sleepTotal != null ? `${fmtMinTxt(h.sleepTotal)} no total` : ''}${h.latency != null ? ` · latência ${fmtMinTxt(h.latency)}` : ''}</div>
+          </div>
+          <div class="hl-bar">${segs}</div>
+          <div class="hl-legend">
+            ${STAGES.slice().reverse().filter(([k]) => h[k] != null).map(([k, name, c]) => `
+              <div class="hl-leg"><span class="hl-dot" style="background:${c}"></span><span class="hl-leg-n">${name}</span><span class="hl-leg-v">${fmtMinTxt(h[k])}</span><span class="hl-leg-p">${Math.round((h[k] / total) * 100)}%</span></div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    // Sinais durante o sono
+    const vit = [];
+    if (h.spo2Avg != null) vit.push(tile('Oxigênio no sono', big(fmtNum(h.spo2Avg), '%'), h.spo2Below90 != null ? `${fmtNum(h.spo2Below90)} min abaixo de 90%` : '', h.spo2Below90 > 0 ? 'hl-warn' : ''));
+    if (h.hrSleep != null) vit.push(tile('Frequência cardíaca', big(fmtNum(h.hrSleep), ' bpm'), 'média no sono'));
+    if (h.respRate != null) vit.push(tile('Respiração', big(fmtNum(h.respRate), '/min'), 'média no sono'));
+    if (h.skinTemp != null) vit.push(tile('Temperatura da pele', big(`${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)}`, ' °C'), 'vs. referência'));
+    if (h.hrRest != null) vit.push(tile('FC em repouso', big(fmtNum(h.hrRest), ' bpm'), ''));
+    if (vit.length) html += `<div class="hl-title mb-2">Durante o sono</div><div class="hl-grid mb-3">${vit.join('')}</div>`;
+
+    // Composição corporal
+    if (h.weight != null || h.fatPct != null) {
+      const comp = [];
+      if (h.weight != null) comp.push(tile('Peso', big(fmtNum(h.weight), ' kg'), h.compositionTime ? `medido às ${esc(h.compositionTime)}` : ''));
+      if (h.fatPct != null) comp.push(tile('Gordura corporal', big(fmtNum(h.fatPct), '%'), h.fatMass != null ? `${fmtNum(h.fatMass)} kg` : ''));
+      if (h.muscle != null) comp.push(tile('Músculo esquelético', big(fmtNum(h.muscle), ' kg'), ''));
+      if (h.bodyWater != null) comp.push(tile('Água corporal', big(fmtNum(h.bodyWater), ' kg'), ''));
+      if (h.bmi != null) comp.push(tile('IMC', big(fmtNum(h.bmi)), ''));
+      if (h.bmr != null) comp.push(tile('Metabolismo basal', big(Number(h.bmr).toLocaleString('pt-BR'), ' kcal'), 'gasto em repouso'));
+      let bar = '';
+      if (h.weight != null && h.fatMass != null) {
+        const lean = Math.max(0, h.weight - h.fatMass);
+        bar = `
+          <div class="hl-bar hl-bar-thin mt-1 mb-2">
+            <div class="hl-seg" style="flex:${h.fatMass};background:#f59e0b" title="Massa gorda: ${fmtNum(h.fatMass)} kg"></div>
+            <div class="hl-seg" style="flex:${lean};background:#34d399" title="Massa magra: ${fmtNum(Math.round(lean * 10) / 10)} kg"></div>
+          </div>
+          <div class="hl-legend hl-legend-row mb-3">
+            <div class="hl-leg"><span class="hl-dot" style="background:#f59e0b"></span><span class="hl-leg-n">Massa gorda</span><span class="hl-leg-v">${fmtNum(h.fatMass)} kg</span></div>
+            <div class="hl-leg"><span class="hl-dot" style="background:#34d399"></span><span class="hl-leg-n">Massa magra</span><span class="hl-leg-v">${fmtNum(Math.round(lean * 10) / 10)} kg</span></div>
+          </div>`;
+      }
+      html += `<div class="hl-title mb-2">Composição corporal</div>${bar}<div class="hl-grid mb-3">${comp.join('')}</div>`;
+    }
+    if (h.notes) html += `<div class="small text-secondary mb-3">${esc(h.notes)}</div>`;
+    return html;
+  }
+
+  function healthView() {
+    const dates = Object.keys(fitness().health).sort().reverse();
+    if (!dates.length) return '<div class="nexus-card p-4 text-secondary">Ainda não há dados de saúde. Me mande os prints do relógio que eu registro.</div>';
+    if (!healthDate || !dates.includes(healthDate)) healthDate = dates[0];
+    return `
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <select id="hlDate" class="form-select" style="max-width: 260px">
+          ${dates.map((d) => `<option value="${d}" ${d === healthDate ? 'selected' : ''}>${fmtDateBR(d)} · ${weekday(d)}</option>`).join('')}
+        </select>
+      </div>
+      ${healthPanel(healthDate)}
+      <h2 class="section-title sub">Evolução</h2>
+      <div class="row g-3 mb-5">
+        <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Sono por noite (h)</div><div style="height:200px"><canvas id="hlChartSleep"></canvas></div></div></div>
+        <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Passos por dia</div><div style="height:200px"><canvas id="hlChartSteps"></canvas></div></div></div>
+        <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Gordura corporal (%)</div><div style="height:200px"><canvas id="hlChartFat"></canvas></div></div></div>
+      </div>`;
+  }
+
+  function renderHealthCharts() {
+    if (typeof Chart === 'undefined') return;
+    hlCharts.forEach((c) => c.destroy()); hlCharts = [];
+    const H = fitness().health;
+    const short = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+    const sleep = {};
+    Object.entries(appState.sleepLog || {}).forEach(([d, v]) => { if (v) sleep[d] = Number(v); });
+    Object.entries(H).forEach(([d, h]) => { if (h.sleepReal != null) sleep[d] = Math.round(h.sleepReal / 6) / 10; });
+    const days = (obj) => Object.keys(obj).sort().slice(-14);
+    const opts = (unit) => ({
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${String(c.parsed.y).replace('.', ',')}${unit}` } } },
+      scales: { y: { beginAtZero: unit !== '%', grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } }, x: { grid: { display: false }, ticks: { color: '#94a3b8' } } }
+    });
+    const mk = (id, type, keys, vals, color, unit) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      hlCharts.push(new Chart(el, {
+        type,
+        data: { labels: keys.map(short), datasets: [{ data: vals, backgroundColor: type === 'bar' ? color : color + '26', borderColor: color, borderWidth: 2, borderRadius: 4, borderSkipped: false, maxBarThickness: 28, fill: type === 'line', tension: 0.25, pointRadius: 4 }] },
+        options: opts(unit)
+      }));
+    };
+    const sk = days(sleep); mk('hlChartSleep', 'bar', sk, sk.map((d) => sleep[d]), '#8f86f5', ' h');
+    const steps = {}; Object.entries(H).forEach(([d, h]) => { if (h.steps != null) steps[d] = h.steps; });
+    fitness().logs.forEach((l) => { if (l.steps != null && steps[l.date] == null) steps[l.date] = l.steps; });
+    const pk = days(steps); mk('hlChartSteps', 'bar', pk, pk.map((d) => steps[d]), '#34d399', ' passos');
+    const fat = {}; Object.entries(H).forEach(([d, h]) => { if (h.fatPct != null) fat[d] = h.fatPct; });
+    const fk = days(fat); mk('hlChartFat', 'line', fk, fk.map((d) => fat[d]), '#f59e0b', '%');
+  }
+
   function healthCard(date) {
     const rows = healthRows(date);
     return `
       <details class="nexus-card mb-2 tr-report">
         <summary class="p-3 d-flex align-items-center gap-2">
+          <div class="tr-badge tr-badge-rest"><i class="bi bi-moon-stars"></i></div>
           <div class="me-auto">
             <div class="fw-semibold">${fmtDateBR(date)} · Descanso</div>
             <div class="small text-secondary">${weekday(date)} · saúde do dia</div>
@@ -501,7 +646,7 @@
           <i class="bi bi-chevron-down tr-report-chev"></i>
         </summary>
         <div class="px-3 pb-3">
-          ${tableHtml(rows)}
+          ${healthPanel(date) || tableHtml(rows)}
           <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf-health" data-date="${esc(date)}"><i class="bi bi-filetype-pdf"></i> Baixar PDF</button>
         </div>
       </details>`;
@@ -523,27 +668,67 @@
       <div class="mb-5"></div>`;
   }
 
+  const exVolume = (e) => e.sets.reduce((n, x) => n + (Number(x.reps) || 0) * (Number(x.kg) || 0), 0);
+  const logVolume = (l) => l.exercises.reduce((n, e) => n + exVolume(e), 0);
+
+  // Painel visual de um treino (usado nos relatórios)
+  function treinoPanel(l) {
+    const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
+    const vol = logVolume(l);
+    const dur = durationMin(l);
+    const tops = [];
+    if (dur != null) tops.push(tile('Duração', big(fmtDur(dur)), `${esc(l.startTime)} → ${esc(l.endTime)}`));
+    tops.push(tile('Volume total', big(Math.round(vol).toLocaleString('pt-BR'), ' kg'), 'repetições × carga'));
+    tops.push(tile('Séries', big(sets), `${l.exercises.length} exercícios`));
+    if (l.effort != null) tops.push(tile('Esforço', big(l.effort, '/10'), ''));
+    let html = `<div class="hl-grid mb-3">${tops.join('')}</div>`;
+
+    const chips = [];
+    const chip = (k, v) => chips.push(`<div class="tr-chip"><span>${k}</span>${esc(v)}</div>`);
+    if (l.bodyWeight != null) chip('Peso', `${fmtNum(l.bodyWeight)} kg`);
+    if (l.sleepHours != null) chip('Sono', `${fmtNum(l.sleepHours)} h`);
+    if (waterMl(l.date)) chip('Água', `${fmtNum(Math.round(waterMl(l.date) / 100) / 10)} L`);
+    if (l.steps != null && !(fitness().health[l.date] || {}).steps) chip('Passos', Number(l.steps).toLocaleString('pt-BR'));
+    if (l.cardioType || l.cardioMin != null) chip('Cardio', [l.cardioType, l.cardioMin != null ? `${fmtNum(l.cardioMin)} min` : '', l.cardioKm != null ? `${fmtNum(l.cardioKm)} km` : ''].filter(Boolean).join(' · '));
+    if (l.supplements) chip('Suplementos', l.supplements);
+    if (l.caffeine) chip('Cafeína', l.caffeine);
+    if (l.pain) chip('Dor', l.pain);
+    if (chips.length) html += `<div class="tr-chips mb-3">${chips.join('')}</div>`;
+
+    const maxVol = Math.max(1, ...l.exercises.map(exVolume));
+    html += `<div class="hl-title mb-2">Exercícios</div><div class="tr-exlist mb-3">${l.exercises.map((e) => {
+      const v = exVolume(e);
+      return `
+        <div class="tr-exrow">
+          <div class="d-flex align-items-baseline gap-2">
+            <div class="tr-exname me-auto">${esc(e.name)}</div>
+            <div class="tr-exvol">${v ? `${Math.round(v).toLocaleString('pt-BR')} kg` : ''}</div>
+          </div>
+          <div class="tr-sets-chips">${e.sets.map((x) => `<span class="tr-setchip">${x.reps ?? '–'}${x.kg != null ? ` × ${fmtNum(x.kg)} kg` : ' reps'}</span>`).join('')}</div>
+          ${v ? `<div class="tr-volbar"><div style="width:${Math.max(4, (v / maxVol) * 100)}%"></div></div>` : ''}
+        </div>`;
+    }).join('')}</div>`;
+    if (l.notes) html += `<div class="small text-secondary mb-3"><b class="text-body">Observações:</b> ${esc(l.notes)}</div>`;
+    return html;
+  }
+
   function reportCard(l) {
     const plan = fitness().plan[l.treino] || { title: '' };
     const sets = l.exercises.reduce((n, e) => n + e.sets.length, 0);
-    const info = logInfo(l);
+    const vol = logVolume(l);
     return `
       <details class="nexus-card mb-2 tr-report">
         <summary class="p-3 d-flex align-items-center gap-2">
+          <div class="tr-badge">${esc(l.treino)}</div>
           <div class="me-auto">
-            <div class="fw-semibold">${fmtDateBR(l.date)} · Treino ${esc(l.treino)} – ${esc(plan.title)}</div>
-            <div class="small text-secondary">${weekday(l.date)} · ${l.exercises.length} exercícios · ${sets} séries${l.effort != null ? ` · esforço ${l.effort}` : ''}</div>
+            <div class="fw-semibold">${fmtDateBR(l.date)} · ${esc(plan.title)}</div>
+            <div class="small text-secondary">${weekday(l.date)} · ${sets} séries${vol ? ` · ${Math.round(vol).toLocaleString('pt-BR')} kg de volume` : ''}${durationMin(l) != null ? ` · ${fmtDur(durationMin(l))}` : ''}</div>
           </div>
           <i class="bi bi-chevron-down tr-report-chev"></i>
         </summary>
         <div class="px-3 pb-3">
-          ${info.length ? tableHtml(info) : ''}
-          ${healthRows(l.date).length ? `<div class="small fw-semibold text-secondary mb-1">Saúde do dia (relógio)</div>${tableHtml(healthRows(l.date))}` : ''}
-          <table class="tr-rtable tr-rtable-ex mb-3">
-            <thead><tr><th>Exercício</th><th>Sér.</th><th>Reps</th><th>Carga</th></tr></thead>
-            <tbody>${l.exercises.map((e) => `<tr><td>${esc(e.name)}</td><td>${e.sets.length}</td><td>${esc(joinUnique(e.sets.map((x) => x.reps)))}</td><td>${esc(joinUnique(e.sets.map((x) => x.kg), ' kg'))}</td></tr>`).join('')}</tbody>
-          </table>
-          ${l.notes ? `<div class="small mb-3"><b>Observações:</b> ${esc(l.notes)}</div>` : ''}
+          ${treinoPanel(l)}
+          ${healthRows(l.date).length ? `<div class="hl-title mb-2">Saúde do dia (relógio)</div>${healthPanel(l.date)}` : ''}
           <div class="d-flex gap-2">
             <button type="button" class="btn btn-nexus btn-sm" data-tr="pdf" data-id="${esc(l.id)}"><i class="bi bi-filetype-pdf"></i> Baixar PDF</button>
             <button type="button" class="btn btn-outline-nexus btn-sm" data-tr="open" data-id="${esc(l.id)}"><i class="bi bi-pencil"></i> Editar</button>
@@ -604,6 +789,17 @@
       data: { labels: wts.map((p) => p[0]), datasets: [{ data: wts.map((p) => p[1]), borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.12)', fill: true, tension: 0.25, pointRadius: 4 }] },
       options: base
     });
+
+    // Volume por treino (cor por tipo de treino: superior x inferior)
+    if (window.__trVolChart) window.__trVolChart.destroy();
+    const c3 = document.getElementById('trChartVolume');
+    const vl = logs.filter((l) => logVolume(l) > 0);
+    if (c3) window.__trVolChart = new Chart(c3, {
+      type: 'bar',
+      data: { labels: vl.map((l) => `${short(l.date)} ${l.treino}`), datasets: [{ data: vl.map((l) => Math.round(logVolume(l))),
+        backgroundColor: vl.map((l) => (['A', 'C'].includes(l.treino) ? '#7c83ff' : '#34d399')), borderRadius: 4, borderSkipped: false, maxBarThickness: 32 }] },
+      options: Object.assign({}, base, { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.parsed.y.toLocaleString('pt-BR')} kg` } } } })
+    });
   }
 
   // =========================================================================
@@ -618,6 +814,7 @@
       if (t.id === 'trDate') { curDate = t.value || today(); picked = false; draft = null; render(); }
       else if (t.id === 'trTreino') { curTreino = t.value; picked = true; draft = null; render(); }
       else if (t.id === 'trChartExercise') { chartExercise = t.value; renderCharts(); }
+      else if (t.id === 'hlDate') { healthDate = t.value; render(); }
     });
 
     pane.addEventListener('input', (ev) => {
