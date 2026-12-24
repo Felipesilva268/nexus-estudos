@@ -286,6 +286,7 @@
     if (log.effort != null) info.push(['Esforço do treino (0–10)', String(log.effort)]);
     if (log.supplements) info.push(['Suplementos', log.supplements]);
     if (log.caffeine) info.push(['Cafeína / energéticos', log.caffeine]);
+    if (log.steps != null) info.push(['Passos no dia', Number(log.steps).toLocaleString('pt-BR')]);
     if (log.pain) info.push(['Dor / desconforto', log.pain]);
     return info;
   }
@@ -378,6 +379,8 @@
             <input class="form-control" data-field="pain" value="${esc(log.pain)}" placeholder="Nenhuma"></div>
           <div class="col-12 col-md-6"><label class="form-label small mb-1">Suplementos</label>
             <input class="form-control" data-field="supplements" value="${esc(log.supplements)}" placeholder="Creatina 6 g"></div>
+          <div class="col-6 col-md-3"><label class="form-label small mb-1">Passos no dia</label>
+            <input class="form-control" inputmode="numeric" data-field="steps" value="${log.steps != null ? log.steps : ''}" placeholder="10000"></div>
           <div class="col-12"><label class="form-label small mb-1">Cafeína / energéticos</label>
             <input class="form-control" data-field="caffeine" value="${esc(log.caffeine || '')}" placeholder="Ex.: 1 Monster de manhã, 1 café"></div>
           <div class="col-12"><label class="form-label small mb-1">Observações</label>
@@ -556,7 +559,7 @@
           if (typeof updateHydrationUI === 'function') { try { updateHydrationUI(); } catch {} }
           return;
         }
-        log[f] = ['bodyWeight', 'sleepHours', 'effort', 'cardioMin', 'cardioKm'].includes(f) ? parseNum(t.value) : t.value;
+        log[f] = ['bodyWeight', 'sleepHours', 'effort', 'cardioMin', 'cardioKm', 'steps'].includes(f) ? parseNum(t.value) : t.value;
         if (f === 'startTime' || f === 'endTime') { const d = document.getElementById('trDuration'); if (d) d.textContent = fmtDur(durationMin(log)); }
         if (f === 'sleepHours' && log.sleepHours != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[log.date] = log.sleepHours; }
         return;
@@ -882,7 +885,7 @@
   }
 
   const opKey = (id) => String(id).replace(/[.#$/[\]]/g, '_');
-  const LOG_FIELDS = ['bodyWeight', 'sleepHours', 'effort', 'pain', 'supplements', 'caffeine', 'notes', 'startTime', 'endTime', 'cardioType', 'cardioMin', 'cardioKm'];
+  const LOG_FIELDS = ['bodyWeight', 'sleepHours', 'effort', 'pain', 'supplements', 'caffeine', 'steps', 'notes', 'startTime', 'endTime', 'cardioType', 'cardioMin', 'cardioKm'];
 
   function applyOp(date, tipo, data) {
     tipo = String(tipo || '').trim().toLowerCase();
