@@ -389,8 +389,6 @@
             <input class="form-control" inputmode="numeric" data-hfield="caffeineMg" value="${fmtNum((fitness().health[log.date] || {}).caffeineMg)}" placeholder="0"></div>
           <div class="col-6 col-md-3"><label class="form-label small mb-1">Taurina no dia (mg)</label>
             <input class="form-control" inputmode="numeric" data-hfield="taurineMg" value="${fmtNum((fitness().health[log.date] || {}).taurineMg)}" placeholder="0"></div>
-          <div class="col-6 col-md-3"><label class="form-label small mb-1">Energético/café (ml)</label>
-            <input class="form-control" inputmode="numeric" data-hfield="caffeinatedMl" value="${fmtNum((fitness().health[log.date] || {}).caffeinatedMl)}" placeholder="0"></div>
           <div class="col-12"><label class="form-label small mb-1">Observações</label>
             <textarea class="form-control" rows="2" data-field="notes" placeholder="Trocas de exercício, como se sentiu…">${esc(log.notes)}</textarea></div>
         </div>
@@ -452,30 +450,6 @@
       </div>`;
   }
 
-  // ---------- Hidratação estimada ----------
-  // Conta aproximada: água + bebidas com cafeína (energético, café), descontando a urina
-  // a mais que a cafeína provoca quando passa de ~3 mg por kg de peso no dia.
-  // Abaixo disso os estudos não veem efeito diurético; acima, descontamos 1 ml por mg excedente.
-  const HYD_MG_PER_KG = 3, HYD_ML_PER_MG = 1;
-  function latestWeight(upTo) {
-    let best = null;
-    Object.entries(fitness().health).forEach(([d, h]) => { if (h && h.weight && d <= upTo && (!best || d > best[0])) best = [d, h.weight]; });
-    fitness().logs.forEach((l) => { if (l.bodyWeight && l.date <= upTo && (!best || l.date > best[0])) best = [l.date, l.bodyWeight]; });
-    return best ? best[1] : null;
-  }
-  function hydrationEstimate(date) {
-    const h = fitness().health[date] || {};
-    const water = waterMl(date);
-    const drinks = Number(h.caffeinatedMl) || 0;
-    if (!water && !drinks) return null;
-    const caf = Number(h.caffeineMg) || 0;
-    const w = latestWeight(date);
-    const limit = w ? Math.round(HYD_MG_PER_KG * w) : 300;
-    const extra = Math.max(0, caf - limit);
-    const discount = Math.min(Math.round(extra * HYD_ML_PER_MG), drinks);
-    return { total: water + drinks - discount, water, drinks, caf, limit, discount };
-  }
-
   // ---------- Saúde do dia (dados do relógio) ----------
   const fmtMinTxt = (m) => (m == null ? null : m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, '0')}` : `${Math.round(m)} min`);
   function healthRows(date) {
@@ -515,9 +489,6 @@
     rows.push(...comp);
     if (h.caffeineMg != null) rows.push(['Cafeína no dia', `${Number(h.caffeineMg).toLocaleString('pt-BR')} mg`]);
     if (h.taurineMg != null) rows.push(['Taurina no dia', `${Number(h.taurineMg).toLocaleString('pt-BR')} mg`]);
-    if (h.caffeinatedMl != null) rows.push(['Energético/café', `${fmtNum(Math.round(h.caffeinatedMl / 100) / 10)} L`]);
-    const hy = hydrationEstimate(date);
-    if (hy && h.caffeinatedMl) rows.push(['Hidratação estimada', `${fmtNum(Math.round(hy.total / 100) / 10)} L (água ${fmtNum(Math.round(hy.water / 100) / 10)} L + bebidas ${fmtNum(Math.round(hy.drinks / 100) / 10)} L − ${hy.discount} ml pela cafeína)`]);
     if (h.notes) rows.push(['Observações de saúde', h.notes]);
     return rows;
   }
@@ -616,13 +587,7 @@
     if (waterMl(date)) cons.push(tile('Água', big(fmtNum(Math.round(waterMl(date) / 100) / 10), ' L'), 'no dia'));
     if (h.caffeineMg != null) cons.push(tile('Cafeína', big(Number(h.caffeineMg).toLocaleString('pt-BR'), ' mg'), 'no dia', h.caffeineMg > 400 ? 'hl-warn' : ''));
     if (h.taurineMg != null) cons.push(tile('Taurina', big(Number(h.taurineMg).toLocaleString('pt-BR'), ' mg'), 'no dia'));
-    const hyd = hydrationEstimate(date);
-    if (hyd && h.caffeinatedMl) {
-      cons.push(tile('Hidratação estimada', big(fmtNum(Math.round(hyd.total / 100) / 10), ' L'),
-        `água ${fmtNum(Math.round(hyd.water / 100) / 10)} L + bebidas ${fmtNum(Math.round(hyd.drinks / 100) / 10)} L${hyd.discount ? ` − ${hyd.discount} ml pela cafeína` : ''}`));
-    }
     if (cons.length) html += `<div class="hl-title mb-2">Consumo do dia</div><div class="hl-grid mb-3">${cons.join('')}</div>`;
-    if (hyd && h.caffeinatedMl) html += `<div class="small text-secondary mb-3">Hidratação estimada: água + energético/café, descontando 1 ml por mg de cafeína acima de ${HYD_MG_PER_KG} mg/kg (${hyd.limit} mg no seu peso). É uma aproximação.</div>`;
     if (h.notes) html += `<div class="small text-secondary mb-3">${esc(h.notes)}</div>`;
     return html;
   }
@@ -644,7 +609,6 @@
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Passos por dia</div><div style="height:200px"><canvas id="hlChartSteps"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Gordura corporal (%)</div><div style="height:200px"><canvas id="hlChartFat"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Cafeína por dia (mg)</div><div style="height:200px"><canvas id="hlChartCaf"></canvas></div></div></div>
-        <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Hidratação estimada (L)</div><div style="height:200px"><canvas id="hlChartHyd"></canvas></div></div></div>
       </div>`;
   }
 
@@ -674,9 +638,6 @@
     const sk = days(sleep); mk('hlChartSleep', 'bar', sk, sk.map((d) => sleep[d]), '#8f86f5', ' h');
     const caf = {}; Object.entries(H).forEach(([d, h]) => { if (h.caffeineMg != null) caf[d] = h.caffeineMg; });
     const ck = days(caf); mk('hlChartCaf', 'bar', ck, ck.map((d) => caf[d]), '#f472b6', ' mg');
-    const hyd = {};
-    new Set([...Object.keys(appState.hydration || {}), ...Object.keys(H)]).forEach((d) => { const e = hydrationEstimate(d); if (e) hyd[d] = Math.round(e.total / 100) / 10; });
-    const yk = days(hyd); mk('hlChartHyd', 'bar', yk, yk.map((d) => hyd[d]), '#38bdf8', ' L');
     const steps = {}; Object.entries(H).forEach(([d, h]) => { if (h.steps != null) steps[d] = h.steps; });
     fitness().logs.forEach((l) => { if (l.steps != null && steps[l.date] == null) steps[l.date] = l.steps; });
     const pk = days(steps); mk('hlChartSteps', 'bar', pk, pk.map((d) => steps[d]), '#34d399', ' passos');
