@@ -3,7 +3,7 @@
 // - Bibliotecas de CDN e fontes: cache primeiro (não mudam).
 // - Firebase (login e banco): nunca passa pelo cache.
 
-const CACHE = 'nexus-v16';
+const CACHE = 'nexus-v17';
 const APP_SHELL = [
   './',
   './index.html',
