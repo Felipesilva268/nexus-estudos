@@ -1101,3 +1101,20 @@ body.auth-locked > .login-screen {
 .tr-volbar { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); margin-top: 8px; overflow: hidden; }
 .tr-volbar > div { height: 100%; border-radius: 4px; background: var(--accent); }
 .tr-seg-btn { white-space: nowrap; padding: 8px 6px; font-size: 0.85rem; }
+.hl-fit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.hl-fit-score { flex: 1 1 140px; }
+.hl-fit-big { font-size: 2.8rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--text); }
+.hl-fit-score b { color: var(--text); font-weight: 600; }
+.hl-radar { flex: 1 1 230px; max-width: 290px; margin: 0 auto; }
+.hl-radar svg { width: 100%; height: auto; display: block; }
+.hl-rad-ring { fill: none; stroke: var(--border); stroke-width: 1; }
+.hl-rad-area { fill: rgba(124, 131, 255, 0.28); stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.hl-rad-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.tr-report .hl-rad-dot { stroke: var(--surface-inset); }
+.hl-rad-lbl { font-size: 11px; fill: var(--text-muted); }
+.hl-rad-val { font-size: 13px; font-weight: 700; fill: var(--text); }
+.hl-mlist { display: grid; gap: 8px; }
+.hl-mrow { display: grid; grid-template-columns: 150px 1fr 28px; align-items: center; gap: 10px; font-size: 0.85rem; }
+.hl-mrow .hl-leg-v { text-align: right; }
+.hl-mtrack { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.hl-mfill { height: 100%; border-radius: 4px; background: var(--accent); }

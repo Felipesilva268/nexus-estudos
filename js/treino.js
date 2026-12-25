@@ -452,6 +452,36 @@
 
   // ---------- Saúde do dia (dados do relógio) ----------
   const fmtMinTxt = (m) => (m == null ? null : m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, '0')}` : `${Math.round(m)} min`);
+  const fmtShort = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const intBR = (n) => Number(n).toLocaleString('pt-BR');
+  const FIT_AXES = [
+    ['body', 'Composição corporal'],
+    ['cardio', 'Cardio'],
+    ['endurance', 'Resistência'],
+    ['flexibility', 'Flexibilidade'],
+    ['strength', 'Força']
+  ];
+  function activityParts(h) {
+    const p = [];
+    if (h.kcalTotal != null) p.push(`gasto total ${intBR(h.kcalTotal)} kcal`);
+    if (h.exerciseKcal != null) p.push(`exercício ${intBR(h.exerciseKcal)} kcal`);
+    if (h.activeMin != null) p.push(`${fmtMinTxt(h.activeMin)} em atividade`);
+    if (h.activeHours != null) p.push(`${h.activeHours} h com movimento`);
+    if (h.peakHour) p.push(`pico ${h.peakHour}`);
+    return p;
+  }
+  const walkTxt = (w) => [w.time, w.min != null ? fmtMinTxt(w.min) : '', w.km != null ? `${fmtNum(w.km)} km` : ''].filter(Boolean).join(' · ');
+  const watchTxt = (ws) => [`${ws.count} ${ws.count === 1 ? 'sessão' : 'sessões'}`, ws.min != null ? fmtMinTxt(ws.min) : '', ws.kcal != null ? `${intBR(ws.kcal)} kcal` : ''].filter(Boolean).join(' · ');
+  function weekParts(w) {
+    const p = [];
+    if (w.workoutMin != null) p.push(`${fmtMinTxt(w.workoutMin)} de treino`);
+    if (w.hrExercise != null) p.push(`FC ${w.hrExercise} bpm no exercício`);
+    if (w.activeMin != null) p.push(`${fmtMinTxt(w.activeMin)} ativo`);
+    if (w.steps != null) p.push(`${intBR(w.steps)} passos (${intBR(Math.round(w.steps / 7))}/dia)`);
+    if (w.walkSpeed != null) p.push(`caminhada ${fmtNum(w.walkSpeed)} km/h`);
+    return p;
+  }
+
   function healthRows(date) {
     const h = fitness().health[date];
     if (!h) return [];
@@ -477,6 +507,15 @@
     if (h.skinTemp != null) rows.push(['Temperatura da pele', `${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)} °C vs. referência`]);
     if (h.energyScore != null) rows.push(['Pontuação de energia', String(h.energyScore)]);
     if (h.steps != null) rows.push(['Passos', [Number(h.steps).toLocaleString('pt-BR'), h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')]);
+    const act = activityParts(h);
+    if (act.length) rows.push(['Atividade do dia', act.join(' · ')]);
+    (h.walks || []).forEach((w) => rows.push(['Caminhada automática', walkTxt(w)]));
+    if (h.fitnessIndex) rows.push(['Índice de condicionamento', `${h.fitnessIndex.score} (${FIT_AXES.filter(([k]) => h.fitnessIndex[k] != null).map(([k, n]) => `${n} ${h.fitnessIndex[k]}`).join(' · ')})`]);
+    if (h.week) {
+      const w = h.week;
+      rows.push([`Últimos 7 dias${w.from && w.to ? ` (${fmtShort(w.from)}–${fmtShort(w.to)})` : ''}`, weekParts(w).join(' · ')]);
+      if (w.watchSessions) rows.push(['Treinos no relógio (semana)', watchTxt(w.watchSessions)]);
+    }
     const comp = [];
     if (h.weight != null) comp.push(['Peso (balança/relógio)', `${fmtNum(h.weight)} kg`]);
     if (h.fatPct != null) comp.push(['Gordura corporal', `${fmtNum(h.fatPct)}%`]);
@@ -517,6 +556,74 @@
     </div>`;
   const big = (n, unit) => `${esc(String(n))}${unit ? `<span class="hl-u">${unit}</span>` : ''}`;
 
+  // Pentágono do índice de condicionamento (0–100 em cada eixo)
+  function radarSvg(fi) {
+    const cx = 130, cy = 128, R = 72;
+    const pt = (i, r) => {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / FIT_AXES.length;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    };
+    const poly = (r) => FIT_AXES.map((_, i) => pt(i, r).map((n) => n.toFixed(1)).join(',')).join(' ');
+    const rings = [0.25, 0.5, 0.75, 1].map((f) => `<polygon class="hl-rad-ring" points="${poly(R * f)}"/>`).join('');
+    const spokes = FIT_AXES.map((_, i) => { const [x, y] = pt(i, R); return `<line class="hl-rad-ring" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/>`; }).join('');
+    const vals = FIT_AXES.map(([k], i) => pt(i, (R * Math.max(0, Math.min(100, Number(fi[k]) || 0))) / 100));
+    const area = `<polygon class="hl-rad-area" points="${vals.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}"/>`;
+    const dots = vals.map(([x, y]) => `<circle class="hl-rad-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4"/>`).join('');
+    const labels = FIT_AXES.map(([k, n], i) => {
+      const [x, y] = pt(i, R + 20);
+      const anchor = Math.abs(x - cx) < 4 ? 'middle' : x > cx ? 'start' : 'end';
+      const short = n === 'Composição corporal' ? 'Composição' : n;
+      const dy = i === 0 ? -14 : y > cy ? 4 : -4;
+      return `<text class="hl-rad-lbl" x="${x.toFixed(1)}" y="${(y + dy).toFixed(1)}" text-anchor="${anchor}">${short}</text>
+        <text class="hl-rad-val" x="${x.toFixed(1)}" y="${(y + dy + 15).toFixed(1)}" text-anchor="${anchor}">${fi[k] ?? '–'}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 260 252" role="img" aria-label="Índice de condicionamento por área">${rings}${spokes}${area}${dots}${labels}</svg>`;
+  }
+
+  function fitnessCard(fi) {
+    const axes = FIT_AXES.filter(([k]) => fi[k] != null);
+    const max = Math.max(...axes.map(([k]) => fi[k]));
+    const min = Math.min(...axes.map(([k]) => fi[k]));
+    const names = (v) => axes.filter(([k]) => fi[k] === v).map(([, n]) => n);
+    const list = (arr) => (arr.length > 1 ? `${arr.slice(0, -1).join(', ')} e ${arr[arr.length - 1]}` : arr[0]);
+    const rows = axes.slice().sort((a, b) => fi[b[0]] - fi[a[0]]).map(([k, n]) => `
+      <div class="hl-mrow">
+        <span class="hl-leg-n">${n}</span>
+        <div class="hl-mtrack"><div class="hl-mfill" style="width:${Math.max(2, fi[k])}%"></div></div>
+        <span class="hl-leg-v">${fi[k]}</span>
+      </div>`).join('');
+    return `
+      <div class="hl-title mb-2">Condicionamento físico</div>
+      <div class="hl-card mb-3">
+        <div class="hl-fit">
+          <div class="hl-fit-score">
+            <div class="hl-k">Índice geral</div>
+            <div class="hl-fit-big">${fi.score ?? '–'}<span class="hl-u">/100</span></div>
+            <div class="hl-sub mt-2">Mais alto: <b>${list(names(max))}</b> (${max})</div>
+            ${min < max ? `<div class="hl-sub">Mais baixo: <b>${list(names(min))}</b> (${min})</div>` : ''}
+          </div>
+          <div class="hl-radar">${radarSvg(fi)}</div>
+        </div>
+        <div class="hl-mlist mt-2">${rows}</div>
+      </div>`;
+  }
+
+  function weekCard(w) {
+    const t = [];
+    if (w.workoutMin != null) t.push(tile('Tempo de treino', big(fmtMinTxt(w.workoutMin)), 'no período'));
+    if (w.hrExercise != null) t.push(tile('FC no exercício', big(w.hrExercise, ' bpm'), 'média'));
+    if (w.activeMin != null) t.push(tile('Tempo ativo', big(fmtMinTxt(w.activeMin)), `≈ ${fmtMinTxt(Math.round(w.activeMin / 7))} por dia`));
+    if (w.steps != null) t.push(tile('Passos', big(intBR(w.steps)), `média ${intBR(Math.round(w.steps / 7))}/dia`));
+    if (w.walkSpeed != null) t.push(tile('Veloc. de caminhada', big(fmtNum(w.walkSpeed), ' km/h'), 'média'));
+    if (w.watchSessions) t.push(tile('Treinos no relógio', big(w.watchSessions.count, w.watchSessions.count === 1 ? ' sessão' : ' sessões'), [w.watchSessions.min != null ? fmtMinTxt(w.watchSessions.min) : '', w.watchSessions.kcal != null ? `${intBR(w.watchSessions.kcal)} kcal` : '', 'semana dom–sáb'].filter(Boolean).join(' · ')));
+    return `
+      <div class="d-flex justify-content-between align-items-baseline mb-2">
+        <div class="hl-title">Últimos 7 dias</div>
+        <div class="hl-sub">${w.from && w.to ? `${fmtShort(w.from)} – ${fmtShort(w.to)}` : ''}</div>
+      </div>
+      <div class="hl-grid mb-3">${t.join('')}</div>`;
+  }
+
   function healthPanel(date) {
     const h = fitness().health[date];
     if (!h) return '';
@@ -529,6 +636,29 @@
     if (h.energyScore != null) tops.push(tile('Energia', big(h.energyScore, '/100'), 'pontuação do dia'));
     if (h.steps != null) tops.push(tile('Passos', big(Number(h.steps).toLocaleString('pt-BR')), [h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')));
     if (tops.length) html += `<div class="hl-grid mb-3">${tops.join('')}</div>`;
+
+    // Atividade do dia
+    const act = [];
+    if (h.kcalTotal != null) act.push(tile('Gasto total', big(intBR(h.kcalTotal), ' kcal'), 'calorias do dia'));
+    if (h.exerciseKcal != null) act.push(tile('Exercício', big(intBR(h.exerciseKcal), ' kcal'), 'calorias do exercício'));
+    if (h.activeMin != null) act.push(tile('Tempo em atividade', big(fmtMinTxt(h.activeMin)), h.activeHours != null ? `${h.activeHours} h com movimento` : ''));
+    if (h.peakHour) act.push(tile('Período mais ativo', big(esc(h.peakHour)), 'passos e calorias'));
+    if (act.length || (h.walks || []).length) {
+      html += `<div class="hl-title mb-2">Atividade do dia</div>`;
+      if (act.length) html += `<div class="hl-grid mb-2">${act.join('')}</div>`;
+      (h.walks || []).forEach((w) => {
+        html += `
+          <div class="tr-exrow d-flex align-items-center gap-2 mb-2">
+            <i class="bi bi-person-walking" style="color:#34d399"></i>
+            <div class="tr-exname me-auto">Caminhada automática</div>
+            <div class="tr-exvol">${esc(walkTxt(w))}</div>
+          </div>`;
+      });
+      html += '<div class="mb-3"></div>';
+    }
+
+    if (h.fitnessIndex) html += fitnessCard(h.fitnessIndex);
+    if (h.week) html += weekCard(h.week);
 
     // Fases do sono
     const st = STAGES.filter(([k]) => h[k] != null);
@@ -609,6 +739,7 @@
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Passos por dia</div><div style="height:200px"><canvas id="hlChartSteps"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Gordura corporal (%)</div><div style="height:200px"><canvas id="hlChartFat"></canvas></div></div></div>
         <div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Cafeína por dia (mg)</div><div style="height:200px"><canvas id="hlChartCaf"></canvas></div></div></div>
+        ${Object.values(fitness().health).filter((h) => h.fitnessIndex).length >= 2 ? '<div class="col-12 col-lg-4"><div class="hl-card h-100"><div class="hl-title mb-2">Índice de condicionamento</div><div style="height:200px"><canvas id="hlChartFit"></canvas></div></div></div>' : ''}
       </div>`;
   }
 
@@ -643,6 +774,8 @@
     const pk = days(steps); mk('hlChartSteps', 'bar', pk, pk.map((d) => steps[d]), '#34d399', ' passos');
     const fat = {}; Object.entries(H).forEach(([d, h]) => { if (h.fatPct != null) fat[d] = h.fatPct; });
     const fk = days(fat); mk('hlChartFat', 'line', fk, fk.map((d) => fat[d]), '#f59e0b', '%');
+    const fit = {}; Object.entries(H).forEach(([d, h]) => { if (h.fitnessIndex && h.fitnessIndex.score != null) fit[d] = h.fitnessIndex.score; });
+    const xk = days(fit); mk('hlChartFit', 'line', xk, xk.map((d) => fit[d]), '#7c83ff', '');
   }
 
   function healthCard(date) {
