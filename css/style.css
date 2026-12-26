@@ -1118,3 +1118,6 @@ body.auth-locked > .login-screen {
 .hl-mrow .hl-leg-v { text-align: right; }
 .hl-mtrack { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .hl-mfill { height: 100%; border-radius: 4px; background: var(--accent); }
+.hl-ages { position: relative; padding-top: 14px; }
+.hl-ages-mark { position: absolute; top: 0; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--text); border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.tr-report .hl-ages-mark { border-color: var(--surface-inset); }

@@ -471,6 +471,8 @@
     return p;
   }
   const walkTxt = (w) => [w.time, w.min != null ? fmtMinTxt(w.min) : '', w.km != null ? `${fmtNum(w.km)} km` : ''].filter(Boolean).join(' · ');
+  const AGES_BANDS = [[118, 298, 'Baixo', '#3b9cff'], [298, 330, 'Adequado', '#3fca2a'], [330, 510, 'Alto', '#facc15'], [510, 640, 'Muito alto', '#f97316']];
+  const agesLevel = (v) => (AGES_BANDS.find(([a, b]) => v >= a && v < b) || (v >= 640 ? AGES_BANDS[3] : AGES_BANDS[0]))[2];
   const napTxt = (n) => [`${n.start} – ${n.end}`, n.min != null ? fmtMinTxt(n.min) : '', ...[['profundo', n.deep], ['REM', n.rem], ['leve', n.light], ['acordado', n.awake]].filter(([, v]) => v).map(([k, v]) => `${k} ${fmtMinTxt(v)}`)].filter(Boolean).join(' · ');
   const watchTxt = (ws) => [`${ws.count} ${ws.count === 1 ? 'sessão' : 'sessões'}`, ws.min != null ? fmtMinTxt(ws.min) : '', ws.kcal != null ? `${intBR(ws.kcal)} kcal` : ''].filter(Boolean).join(' · ');
   function weekParts(w) {
@@ -510,7 +512,9 @@
     if (h.respRate != null) rows.push(['Respiração no sono', `${fmtNum(h.respRate)} por min`]);
     if (h.skinTemp != null) rows.push(['Temperatura da pele', `${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)} °C vs. referência`]);
     if (h.energyScore != null) rows.push(['Pontuação de energia', String(h.energyScore)]);
-    if (h.steps != null) rows.push(['Passos', [Number(h.steps).toLocaleString('pt-BR'), h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')]);
+    if (h.vitalsOut != null) rows.push(['Sinais vitais no sono', h.vitalsOut ? `${h.vitalsOut} fora do intervalo${h.vitalsOutWhich ? ` (${h.vitalsOutWhich})` : ''}` : 'todos no intervalo']);
+    if (h.agesIndex != null) rows.push(['Índice AGEs', `${h.agesIndex} · ${agesLevel(h.agesIndex)} (adequado 298–330)`]);
+    if (h.steps != null) rows.push(['Passos', [Number(h.steps).toLocaleString('pt-BR'), h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : '', h.floors != null ? `${h.floors} andares` : ''].filter(Boolean).join(' · ')]);
     const act = activityParts(h);
     if (act.length) rows.push(['Atividade do dia', act.join(' · ')]);
     (h.walks || []).forEach((w) => rows.push(['Caminhada automática', walkTxt(w)]));
@@ -639,7 +643,7 @@
     if (h.sleepReal != null) tops.push(tile(h.naps && h.naps.length ? 'Sono real (noite)' : 'Sono real', big(fmtMinTxt(h.sleepReal)), [h.sleepStart && h.sleepEnd ? `${esc(h.sleepStart)} → ${esc(h.sleepEnd)}` : '', h.sleepRealTotal != null ? `${fmtMinTxt(h.sleepRealTotal)} com cochilos` : ''].filter(Boolean).join(' · ')));
     if (h.sleepScore != null) tops.push(tile('Pontuação de sono', big(h.sleepScore, '/100'), h.efficiency != null ? `rendimento ${fmtNum(h.efficiency)}%` : ''));
     if (h.energyScore != null) tops.push(tile('Energia', big(h.energyScore, '/100'), 'pontuação do dia'));
-    if (h.steps != null) tops.push(tile('Passos', big(Number(h.steps).toLocaleString('pt-BR')), [h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')));
+    if (h.steps != null) tops.push(tile('Passos', big(Number(h.steps).toLocaleString('pt-BR')), [h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : '', h.floors != null ? `${h.floors} andares` : ''].filter(Boolean).join(' · ')));
     if (tops.length) html += `<div class="hl-grid mb-3">${tops.join('')}</div>`;
 
     // Atividade do dia
@@ -706,6 +710,7 @@
     if (h.hrSleep != null) vit.push(tile('Frequência cardíaca', big(fmtNum(h.hrSleep), ' bpm'), 'média no sono'));
     if (h.respRate != null) vit.push(tile('Respiração', big(fmtNum(h.respRate), '/min'), 'média no sono'));
     if (h.skinTemp != null) vit.push(tile('Temperatura da pele', big(`${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)}`, ' °C'), 'vs. referência'));
+    if (h.vitalsOut != null) vit.push(tile('Sinais vitais', big(h.vitalsOut ? `${h.vitalsOut} fora` : 'Normais'), h.vitalsOut ? `do intervalo${h.vitalsOutWhich ? ` · ${esc(h.vitalsOutWhich)}` : ''}` : 'todos no intervalo', h.vitalsOut ? 'hl-warn' : ''));
     if (h.hrv != null) vit.push(tile('VFC', big(fmtNum(h.hrv), ' ms'), 'variação da FC no sono'));
     if (h.hrRest != null) vit.push(tile('FC em repouso', big(fmtNum(h.hrRest), ' bpm'), ''));
     if (vit.length) html += `<div class="hl-title mb-2">Durante o sono</div><div class="hl-grid mb-3">${vit.join('')}</div>`;
@@ -733,6 +738,24 @@
           </div>`;
       }
       html += `<div class="hl-title mb-2">Composição corporal</div>${bar}<div class="hl-grid mb-3">${comp.join('')}</div>`;
+    }
+    if (h.agesIndex != null) {
+      const v = h.agesIndex, lo = 118, hi = 640;
+      const pos = Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+      const lvl = agesLevel(v);
+      html += `
+        <div class="hl-title mb-2">Saúde metabólica</div>
+        <div class="hl-card mb-3">
+          <div class="d-flex justify-content-between align-items-baseline">
+            <div><div class="hl-k">Índice AGEs</div><div class="hl-v">${v}<span class="hl-u">média diária</span></div></div>
+            <div class="fw-semibold" style="color:${AGES_BANDS.find((b) => b[2] === lvl)[3]}">${lvl}</div>
+          </div>
+          <div class="hl-ages mt-3"><div class="hl-ages-mark" style="left:${pos}%"></div>
+            <div class="hl-bar hl-bar-thin">${AGES_BANDS.map(([a, b, , c]) => `<div class="hl-seg" style="flex:${b - a};background:${c}"></div>`).join('')}</div>
+          </div>
+          <div class="d-flex justify-content-between hl-sub mt-1">${[118, 298, 330, 510, 640].map((n) => `<span>${n}</span>`).join('')}</div>
+          <div class="hl-sub mt-2">Faixa adequada: 298–330. Medido pelo relógio (produtos de glicação).</div>
+        </div>`;
     }
     if (h.fitnessIndex) html += fitnessCard(h.fitnessIndex);
     if (h.week) html += weekCard(h.week);
