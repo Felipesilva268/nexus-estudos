@@ -471,6 +471,7 @@
     return p;
   }
   const walkTxt = (w) => [w.time, w.min != null ? fmtMinTxt(w.min) : '', w.km != null ? `${fmtNum(w.km)} km` : ''].filter(Boolean).join(' · ');
+  const napTxt = (n) => [`${n.start} – ${n.end}`, n.min != null ? fmtMinTxt(n.min) : '', ...[['profundo', n.deep], ['REM', n.rem], ['leve', n.light], ['acordado', n.awake]].filter(([, v]) => v).map(([k, v]) => `${k} ${fmtMinTxt(v)}`)].filter(Boolean).join(' · ');
   const watchTxt = (ws) => [`${ws.count} ${ws.count === 1 ? 'sessão' : 'sessões'}`, ws.min != null ? fmtMinTxt(ws.min) : '', ws.kcal != null ? `${intBR(ws.kcal)} kcal` : ''].filter(Boolean).join(' · ');
   function weekParts(w) {
     const p = [];
@@ -494,6 +495,8 @@
       if (h.inBed != null) parts.push(`${fmtMinTxt(h.inBed)} na cama`);
       rows.push(['Sono (noite anterior)', parts.join(' · ')]);
     }
+    (h.naps || []).forEach((n) => rows.push(['Cochilo', napTxt(n)]));
+    if (h.sleepRealTotal != null) rows.push(['Sono real no dia (com cochilos)', fmtMinTxt(h.sleepRealTotal)]);
     if (h.sleepScore != null || h.efficiency != null) {
       rows.push(['Pontuação de sono', [h.sleepScore != null ? String(h.sleepScore) : '', h.efficiency != null ? `rendimento ${fmtNum(h.efficiency)}%` : ''].filter(Boolean).join(' · ')]);
     }
@@ -502,6 +505,7 @@
     if (h.latency != null) rows.push(['Latência do sono', fmtMinTxt(h.latency)]);
     if (h.spo2Avg != null) rows.push(['Oxigênio no sono', `média ${fmtNum(h.spo2Avg)}%${h.spo2Below90 != null ? ` · ${fmtNum(h.spo2Below90)} min abaixo de 90%` : ''}`]);
     if (h.hrSleep != null) rows.push(['Frequência cardíaca no sono', `${fmtNum(h.hrSleep)} bpm`]);
+    if (h.hrv != null) rows.push(['Variação da FC (VFC) no sono', `${fmtNum(h.hrv)} ms`]);
     if (h.hrRest != null) rows.push(['Frequência cardíaca em repouso', `${fmtNum(h.hrRest)} bpm`]);
     if (h.respRate != null) rows.push(['Respiração no sono', `${fmtNum(h.respRate)} por min`]);
     if (h.skinTemp != null) rows.push(['Temperatura da pele', `${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)} °C vs. referência`]);
@@ -528,6 +532,7 @@
     rows.push(...comp);
     if (h.caffeineMg != null) rows.push(['Cafeína no dia', `${Number(h.caffeineMg).toLocaleString('pt-BR')} mg`]);
     if (h.taurineMg != null) rows.push(['Taurina no dia', `${Number(h.taurineMg).toLocaleString('pt-BR')} mg`]);
+    if (h.supplements) rows.push(['Suplementos', h.supplements]);
     if (h.notes) rows.push(['Observações de saúde', h.notes]);
     return rows;
   }
@@ -631,7 +636,7 @@
 
     // Destaques
     const tops = [];
-    if (h.sleepReal != null) tops.push(tile('Sono real', big(fmtMinTxt(h.sleepReal)), h.sleepStart && h.sleepEnd ? `${esc(h.sleepStart)} → ${esc(h.sleepEnd)}` : ''));
+    if (h.sleepReal != null) tops.push(tile(h.naps && h.naps.length ? 'Sono real (noite)' : 'Sono real', big(fmtMinTxt(h.sleepReal)), [h.sleepStart && h.sleepEnd ? `${esc(h.sleepStart)} → ${esc(h.sleepEnd)}` : '', h.sleepRealTotal != null ? `${fmtMinTxt(h.sleepRealTotal)} com cochilos` : ''].filter(Boolean).join(' · ')));
     if (h.sleepScore != null) tops.push(tile('Pontuação de sono', big(h.sleepScore, '/100'), h.efficiency != null ? `rendimento ${fmtNum(h.efficiency)}%` : ''));
     if (h.energyScore != null) tops.push(tile('Energia', big(h.energyScore, '/100'), 'pontuação do dia'));
     if (h.steps != null) tops.push(tile('Passos', big(Number(h.steps).toLocaleString('pt-BR')), [h.km != null ? `${fmtNum(h.km)} km` : '', h.kcal != null ? `${fmtNum(h.kcal)} kcal` : ''].filter(Boolean).join(' · ')));
@@ -657,8 +662,6 @@
       html += '<div class="mb-3"></div>';
     }
 
-    if (h.fitnessIndex) html += fitnessCard(h.fitnessIndex);
-    if (h.week) html += weekCard(h.week);
 
     // Fases do sono
     const st = STAGES.filter(([k]) => h[k] != null);
@@ -680,12 +683,30 @@
         </div>`;
     }
 
+    // Cochilos
+    if ((h.naps || []).length) {
+      html += '<div class="hl-title mb-2">Cochilos</div>';
+      h.naps.forEach((n) => {
+        html += `
+          <div class="tr-exrow mb-2">
+            <div class="d-flex align-items-center gap-2">
+              <i class="bi bi-moon" style="color:#b3a8ff"></i>
+              <div class="tr-exname me-auto">${esc(n.start)} – ${esc(n.end)}</div>
+              <div class="tr-exvol">${fmtMinTxt(n.min)}</div>
+            </div>
+            <div class="tr-sets-chips">${[['Profundo', n.deep], ['REM', n.rem], ['Leve', n.light], ['Acordado', n.awake]].filter(([, v]) => v != null).map(([k, v]) => `<span class="tr-setchip">${k} ${fmtMinTxt(v)}</span>`).join('')}${n.spo2Avg != null ? `<span class="tr-setchip">O₂ ${n.spo2Avg}%</span>` : ''}${n.hr != null ? `<span class="tr-setchip">FC ${n.hr} bpm</span>` : ''}</div>
+          </div>`;
+      });
+      html += '<div class="mb-3"></div>';
+    }
+
     // Sinais durante o sono
     const vit = [];
     if (h.spo2Avg != null) vit.push(tile('Oxigênio no sono', big(fmtNum(h.spo2Avg), '%'), h.spo2Below90 != null ? `${fmtNum(h.spo2Below90)} min abaixo de 90%` : '', h.spo2Below90 > 0 ? 'hl-warn' : ''));
     if (h.hrSleep != null) vit.push(tile('Frequência cardíaca', big(fmtNum(h.hrSleep), ' bpm'), 'média no sono'));
     if (h.respRate != null) vit.push(tile('Respiração', big(fmtNum(h.respRate), '/min'), 'média no sono'));
     if (h.skinTemp != null) vit.push(tile('Temperatura da pele', big(`${h.skinTemp > 0 ? '+' : ''}${fmtNum(h.skinTemp)}`, ' °C'), 'vs. referência'));
+    if (h.hrv != null) vit.push(tile('VFC', big(fmtNum(h.hrv), ' ms'), 'variação da FC no sono'));
     if (h.hrRest != null) vit.push(tile('FC em repouso', big(fmtNum(h.hrRest), ' bpm'), ''));
     if (vit.length) html += `<div class="hl-title mb-2">Durante o sono</div><div class="hl-grid mb-3">${vit.join('')}</div>`;
 
@@ -713,11 +734,13 @@
       }
       html += `<div class="hl-title mb-2">Composição corporal</div>${bar}<div class="hl-grid mb-3">${comp.join('')}</div>`;
     }
+    if (h.fitnessIndex) html += fitnessCard(h.fitnessIndex);
+    if (h.week) html += weekCard(h.week);
     const cons = [];
     if (waterMl(date)) cons.push(tile('Água', big(fmtNum(Math.round(waterMl(date) / 100) / 10), ' L'), 'no dia'));
     if (h.caffeineMg != null) cons.push(tile('Cafeína', big(Number(h.caffeineMg).toLocaleString('pt-BR'), ' mg'), 'no dia', h.caffeineMg > 400 ? 'hl-warn' : ''));
     if (h.taurineMg != null) cons.push(tile('Taurina', big(Number(h.taurineMg).toLocaleString('pt-BR'), ' mg'), 'no dia'));
-    if (cons.length) html += `<div class="hl-title mb-2">Consumo do dia</div><div class="hl-grid mb-3">${cons.join('')}</div>`;
+    if (cons.length || h.supplements) html += `<div class="hl-title mb-2">Consumo do dia</div>${cons.length ? `<div class="hl-grid mb-2">${cons.join('')}</div>` : ''}${h.supplements ? `<div class="tr-chips mb-3"><div class="tr-chip"><span>Suplementos</span>${esc(h.supplements)}</div></div>` : '<div class="mb-3"></div>'}`;
     if (h.notes) html += `<div class="small text-secondary mb-3">${esc(h.notes)}</div>`;
     return html;
   }
@@ -750,7 +773,7 @@
     const short = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
     const sleep = {};
     Object.entries(appState.sleepLog || {}).forEach(([d, v]) => { if (v) sleep[d] = Number(v); });
-    Object.entries(H).forEach(([d, h]) => { if (h.sleepReal != null) sleep[d] = Math.round(h.sleepReal / 6) / 10; });
+    Object.entries(H).forEach(([d, h]) => { const r = h.sleepRealTotal ?? h.sleepReal; if (r != null) sleep[d] = Math.round(r / 6) / 10; });
     const days = (obj) => Object.keys(obj).sort().slice(-14);
     const opts = (unit) => ({
       responsive: true, maintainAspectRatio: false,
@@ -1370,7 +1393,8 @@
     if (tipo === 'saude' || tipo === 'saúde') {
       const f = fitness();
       f.health[date] = Object.assign({}, f.health[date] || {}, data);
-      if (data.sleepReal != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[date] = Math.round(data.sleepReal / 6) / 10; }
+      const real = data.sleepRealTotal ?? data.sleepReal;
+      if (real != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[date] = Math.round(real / 6) / 10; }
       return true;
     }
     if (tipo === 'sono') {
