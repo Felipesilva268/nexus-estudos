@@ -40,7 +40,7 @@
       ['Tríceps corda na polia', 3, '10-12', 60]
     ] },
     D: { title: 'Inferior', exercises: [
-      ['Agachamento búlgaro', 3, '8-12/perna', 120],
+      ['Agachamento no hack', 3, '8-12', 120],
       ['Elevação pélvica', 4, '8-12', 90],
       ['Cadeira extensora', 3, '12-15', 60],
       ['Mesa flexora', 3, '10-12', 60],
