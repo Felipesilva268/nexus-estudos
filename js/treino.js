@@ -32,7 +32,7 @@
     ] },
     C: { title: 'Superior', exercises: [
       ['Supino inclinado com halteres', 4, '8-12', 120],
-      ['Barra fixa (ou graviton)', 4, '6-10', 90],
+      ['Puxada com triângulo (pegada neutra)', 4, '8-12', 90],
       ['Remada baixa no cabo', 3, '10-12', 90],
       ['Crucifixo (voador ou crossover)', 3, '12-15', 60],
       ['Elevação lateral com halteres', 5, '12-20', 60],
