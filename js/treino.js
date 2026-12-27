@@ -15,7 +15,7 @@
   const DEFAULT_PLAN = {
     A: { title: 'Superior', exercises: [
       ['Supino reto com barra', 4, '6-10', 120],
-      ['Remada curvada com barra', 3, '8-10', 90],
+      ['Remada curvada na máquina', 3, '8-10', 90],
       ['Desenvolvimento com halteres', 3, '8-12', 90],
       ['Puxada frontal', 3, '10-12', 90],
       ['Rosca direta com barra', 3, '10-12', 60],
@@ -1418,6 +1418,17 @@
       f.health[date] = Object.assign({}, f.health[date] || {}, data);
       const real = data.sleepRealTotal ?? data.sleepReal;
       if (real != null) { appState.sleepLog = appState.sleepLog || {}; appState.sleepLog[date] = Math.round(real / 6) / 10; }
+      return true;
+    }
+    if (tipo === 'plano') {
+      // Troca/ajusta um exercício do plano: {treino, from, to, sets?, reps?, rest?}
+      const t = String(data.treino || '').toUpperCase();
+      const p = fitness().plan[t];
+      if (!p || !data.from) return false;
+      const ex = p.exercises.find((e) => String(e.name).toLowerCase() === String(data.from).toLowerCase());
+      if (!ex) return false;
+      if (data.to) ex.name = data.to;
+      ['sets', 'reps', 'rest'].forEach((k) => { if (data[k] != null) ex[k] = data[k]; });
       return true;
     }
     if (tipo === 'sono') {
