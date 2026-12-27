@@ -37,7 +37,7 @@
       ['Crucifixo (voador ou crossover)', 3, '12-15', 60],
       ['Elevação lateral com halteres', 5, '12-20', 60],
       ['Rosca martelo', 3, '10-12', 60],
-      ['Tríceps testa', 3, '10-12', 60]
+      ['Tríceps corda na polia', 3, '10-12', 60]
     ] },
     D: { title: 'Inferior', exercises: [
       ['Agachamento búlgaro', 3, '8-12/perna', 120],
